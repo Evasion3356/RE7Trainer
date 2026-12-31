@@ -65,7 +65,7 @@ local cfg = {
     card_banker = false,
     card_banker_sum = 1053,
     card_reveal = false,
-    card_exchange = false,
+    card_safe = false,
     bedroom_unnoticed = false,
     scrap_free = false,
     scrap_mult = 1.0,
@@ -655,6 +655,20 @@ end, function(ret)
     return ret
 end)
 
+-- setResult adds the round's bet plus this to what the loser has lost, never less than 0. A loss
+-- of 0 is normal there (items lower the bet), and skips the machine. updateBet uses it too, for
+-- the bet on show, which stays as it is.
+local NO_LOSS = sdk.to_ptr(-100000 & 0xFFFFFFFF)
+local in_result = false
+hook("app.CardGameMaster", "setResult", function() in_result = true end, function(ret)
+    in_result = false
+    return ret
+end)
+hook("app.CardGameMaster", "calcPlayerBetAdd", nil, function(ret)
+    if in_result and cfg.card_safe then return NO_LOSS end
+    return ret
+end)
+
 -- Marguerite's food is no hit: this lowers the health itself, and counts up to a scripted death
 -- (see update_dlc).
 hook("app.BedRoom.BedRoomManager", "addDamageCount", function()
@@ -863,10 +877,6 @@ local function update_dlc()
     -- inlined, so there is nothing to hook.
     local bedroom = cfg.god_mode and singleton("app.BedRoom.BedRoomManager")
     if bedroom and bedroom:get_field("CurrentDamageCount") > 0 then bedroom:set_field("CurrentDamageCount", 0) end
-
-    local cards = cfg.card_exchange and singleton("app.CardGameManager")
-    local master = cards and cards:get_field("NowMaster")
-    if master then master:set_field("IsCardExchangeRequested", true) end
 end
 
 ---------------------------------------------------------------- one-off actions
@@ -942,13 +952,20 @@ local CATEGORIES = {
 local catalog = nil -- category -> { { id, name }, ... }
 local item_names = {}
 
+-- A text of an item in the game's language, without its formatting, or nil.
+local function item_text(data, field)
+    local get_message = sdk.find_type_definition("via.gui.message"):get_method("get(System.Guid)")
+    local ok, text = pcall(function() return get_message:call(nil, data:get_field(field)) end)
+    text = ok and text_of(text)
+    text = text and text:gsub("<[bB][rR]%s*/?>", " "):gsub("<[^>]*>", ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    return text ~= "" and text or nil
+end
+
 local function item_name(id, data)
     if not item_names[id] then
-        local get_message = sdk.find_type_definition("via.gui.message"):get_method("get(System.Guid)")
-        local ok, name = pcall(function() return get_message:call(nil, data:get_field("NameMsg")) end)
-        name = ok and text_of(name)
-        if not name or name == "" then return id end
-        item_names[id] = name:gsub("<[^>]*>", ""):gsub("%s+", " ")
+        local name = item_text(data, "NameMsg")
+        if not name then return id end
+        item_names[id] = name
     end
     return item_names[id]
 end
@@ -1106,6 +1123,75 @@ local function add_to_inventory(entry, count)
     end
 end
 
+-- 21's trump cards are items named after app.CardGameItem.ItemType, one per slot. The game keeps
+-- the hand in a list of its own next to the inventory.
+local TRUMP_NAMES = { BetUp_2 = "Two-Up", BetUp_2p = "Two-Up (Draw 1)" } -- the game calls both Two-Up
+local trumps = nil -- { { id, type, name, label, tip }, ... }
+
+local function build_trumps()
+    local cards, manager = singleton("app.CardGameManager"), singleton("app.ItemManager")
+    local types = cards and manager and cards:get_field("ItemTypeData")
+    if not types then return end
+    local found, uses, missing = {}, {}, {}
+    each(types:get_field("ItemTypeDataParamList"), function(param)
+        local type, id = param:get_field("ItemType"), param:call("get_itemTypeStr")
+        local data = type ~= 0 and id and manager:call("findItemData", id)
+        if not data then return end
+        id = text_of(id)
+        -- Some have a name but no prefab file, for example BetUp_21: nobody can hold those.
+        local prefab = data:get_field("ItemPrefab")
+        if not prefab or not (prefab:call("get_Exist") or prefab:call("get_Ready")) then
+            missing[#missing + 1] = id
+            return
+        end
+        local name = TRUMP_NAMES[id] or item_name(id, data)
+        found[#found + 1] = { id = id, type = type, name = name, tip = item_text(data, "ManualMsg") }
+        uses[name] = (uses[name] or 0) + 1
+    end)
+    if #found == 0 then return end
+    log.info(string.format("[re7_trainer] %d trump cards, without a prefab: %s", #found, table.concat(missing, ", ")))
+    for _, e in ipairs(found) do
+        e.label = (uses[e.name] > 1 and e.name ~= e.id) and e.name .. " [" .. e.id .. "]" or e.name
+    end
+    table.sort(found, function(a, b) return a.label < b.label end)
+    trumps = found
+end
+
+-- What CardGameManager.updatePlayerHandItemAdd does, without the dealing animation and the
+-- explanation the game's turn order waits for.
+-- A card whose prefab is not loaded is skipped without a word, so that is loaded first.
+local function add_trump(entry, give_up)
+    local cards, inventory = singleton("app.CardGameManager"), player and player.inventory
+    if not cards or not cards:get_field("NowMaster") or not inventory then last_message = "Start a game of 21 first" return end
+    local menus = singleton("app.MenuManager")
+    if menus and menus:call("isOpenInventoryMenu") then last_message = "Close your trump cards first" return end
+    if inventory:call("getEmptySlotNum") < 1 then last_message = "No room for another trump card" return end
+    give_ids[entry.id] = give_ids[entry.id] or sdk.create_managed_string(entry.id):add_ref()
+    local id = give_ids[entry.id]
+    local data = singleton("app.ItemManager"):call("findItemData", id)
+    local prefab = data and data:get_field("ItemPrefab")
+    if not prefab then last_message = "The game has no card to give for " .. entry.name return end
+    if not prefab:call("get_Ready") and os.clock() < (give_up or math.huge) then
+        prefab:call("set_Standby", true)
+        last_message = "Loading " .. entry.name .. "..."
+        give_up = give_up or os.clock() + 5
+        queue(function() add_trump(entry, give_up) end)
+        return
+    end
+    local before = inventory:call("getTotalStackNum", id, false)
+    give_one(inventory, id, 1)
+    if inventory:call("getTotalStackNum", id, false) <= before then
+        local ready = prefab:call("get_Ready")
+        last_message = ready and "The game did not take " .. entry.name or entry.name .. " could not be loaded"
+        log.error(string.format("[re7_trainer] trump card %s refused: ready %s, exists %s, category %s, stack %s, owned %s, free slots %s, test %s",
+            entry.id, ready, prefab:call("get_Exist"), data:get_field("Category"), data:get_field("MaxStackNum"), before,
+            inventory:call("getEmptySlotNum"), inventory:call("isAddItem(System.String, System.Int32)", id, 1)))
+        return
+    end
+    cards:call("addPlayerHandItemList", entry.type)
+    last_message = entry.name .. " is in your hand"
+end
+
 -- What app.fsm.OpenMenuItemBox does at a real item box, and CH8OpenMenuItemBox in Not a Hero.
 local function open_item_box()
     local menus = singleton("app.MenuManager")
@@ -1173,6 +1259,7 @@ local function refresh_view()
     local scrap = singleton("app.PlayerJunkPartsManager")
     v.scrap = scrap and scrap:call("get_CurrentJunkPartsCount")
     v.cards = singleton("app.CardGameManager") ~= nil
+    if v.cards and not trumps then build_trumps() end
     v.bedroom = singleton("app.BedRoom.BedRoomManager") ~= nil
     v.hero = singleton("app.CH8GameManager") ~= nil
     v.birthday = singleton("app.BirthdayGameMaster") ~= nil
@@ -1990,6 +2077,49 @@ function ui.combo(label, index, labels)
     return imgui.combo("##" .. label, index, labels)
 end
 
+-- The game's own text about something, wrapped. "%" could be read as a format there.
+function ui.tip(text)
+    if text and imgui.is_item_hovered() then
+        imgui.set_tooltip((table.concat(ui.wrap(text, ui.px(320)), "\n"):gsub("%%", " percent")))
+    end
+end
+
+-- A combo with a tooltip for each entry, which imgui.combo cannot do. entries: { { label, tip }, ... }
+function ui.picker(label, index, entries)
+    ui.label(label, ui.px(90))
+    local width, id, picked = ui.avail(), "picker##" .. label, nil
+    local canvas, at, text = ui.canvas(), imgui.get_cursor_screen_pos(), entries[index].label
+    local line_h = imgui.calc_text_size("A").y
+    local height, list_h = line_h + ui.px(10), ui.px(360)
+    if canvas then -- drawn like a closed combo
+        if imgui.invisible_button("##" .. label, { width, height }) then imgui.open_popup(id) end
+        local hot, right = imgui.is_item_hovered(), at.x + width
+        local mid_x, mid_y, r = right - height * 0.5, at.y + height * 0.5, line_h * 0.4
+        canvas:add_rect_filled({ at.x, at.y }, { right, at.y + height }, STYLE_COLORS[hot and 8 or 7], ui.px(4), 0)
+        canvas:add_rect_filled({ right - height, at.y }, { right, at.y + height }, STYLE_COLORS[hot and 22 or 21], ui.px(4), 0)
+        canvas:add_text({ at.x + ui.px(9), at.y + ui.px(5) }, COLOR.text, text)
+        canvas:add_triangle_filled({ mid_x - r, mid_y - r * 0.6 }, { mid_x + r, mid_y - r * 0.6 }, { mid_x, mid_y + r * 0.8 }, COLOR.text)
+    elseif imgui.button(text .. "##" .. label, { width, height }) then
+        imgui.open_popup(id)
+    end
+    ui.tip(entries[index].tip)
+    -- Under the box, or above it where the screen ends. 8: only when it opens.
+    local below = at.y + height + list_h < imgui.get_display_size().y
+    imgui.set_next_window_pos({ at.x, below and at.y + height or math.max(0, at.y - list_h) }, 8)
+    if not imgui.begin_popup(id) then return index end
+    ui.scope(imgui.end_popup, function()
+        imgui.begin_child_window(id, { width, list_h }, false, 0)
+        ui.scope(imgui.end_child_window, function()
+            for i, e in ipairs(entries) do
+                if imgui.menu_item(e.label, "", i == index, true) then picked = i end
+                ui.tip(e.tip)
+            end
+        end)
+        if picked then imgui.close_current_popup() end
+    end)
+    return picked or index
+end
+
 function ui.key_cap(vk) return (key_name(vk):gsub("Numpad", "Num")) end
 
 function ui.dot(color, text)
@@ -2244,14 +2374,22 @@ local function page_world()
     end)
 end
 
+local trump_index = 1
 local function page_dlc()
     ui.note("Each part works while you play that mode.")
     ui.card("21" .. (view.cards and "  (running)" or ""), function()
         ui.toggle("Set your total", "card_player")
         if cfg.card_player then ui.slider_int("Your total", "card_player_sum", 1, 30) end
+        ui.toggle("Losing costs you nothing", "card_safe")
         ui.toggle("Opponent always busts", "card_banker")
         ui.toggle("Reveal the opponent's total", "card_reveal")
-        ui.toggle("Deal new cards", "card_exchange", "Keeps asking for a card exchange. Turn it off again to play.")
+        if view.cards and trumps then
+            trump_index = ui.picker("Trump card", math.min(trump_index, #trumps), trumps)
+            local entry = trumps[trump_index]
+            ui.main_button("Add trump card", function() add_trump(entry) end)
+        else
+            ui.note("Start a game of 21 to add trump cards.")
+        end
     end)
     ui.card("Bedroom" .. (view.bedroom and "  (running)" or ""), function()
         ui.toggle("Marguerite never notices", "bedroom_unnoticed", "Anything out of place counts as put back.")
@@ -2324,7 +2462,7 @@ local PAGES = {
     { "Teleport", page_teleport, {} },
     { "Items", page_items, {} },
     { "World", page_world, { "item_vision", "highlight", "open_doors", "full_map" } },
-    { "DLC", page_dlc, { "card_player", "card_banker", "card_reveal", "card_exchange", "bedroom_unnoticed", "scrap_free",
+    { "DLC", page_dlc, { "card_player", "card_safe", "card_banker", "card_reveal", "bedroom_unnoticed", "scrap_free",
         "scrap_mult", "crusher_speed", "craft_free", "hero_air", "hero_grenades", "hero_throw", "jack_finish",
         "jack_bonus_mult", "jack_bonus_infinite", "jack_blaster", "jack_satiety_mult", "jack_satiety_full" } },
     { "Hotkeys", page_hotkeys, {} },

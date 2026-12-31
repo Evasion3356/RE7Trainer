@@ -239,6 +239,7 @@ local canvas = setmetatable({}, { __index = function(_, n)
     return function(_, ...) for i = 1, select("#", ...) do assert(select(i, ...) ~= nil, n) end end
 end })
 local depth = 0
+MENU, TIPS, HOVER = {}, {}, false
 imgui = {
     ImGuiStyleVar = { Alpha = 0, FramePadding = 11 }, get_window_size = xy(100000, 1000), get_window_pos = xy(0, 0),
     get_cursor_pos = xy(0, 0), get_cursor_screen_pos = xy(0, 0), get_display_size = xy(1920, 1080),
@@ -252,7 +253,10 @@ imgui = {
     slider_float = function(l, v) assert(math.type(v) == "float", l) return changed(SLIDE, l, v) end,
     slider_int = function(l, v) assert(math.type(v) == "integer", l) labels[l] = true return changed(SLIDE, l, v) end,
     combo = function(l, v, t) assert(t[v], l .. " index") labels[l] = t return changed(PICK, l, v) end,
-    is_item_hovered = function() return false end,
+    is_item_hovered = function() return HOVER end, set_tooltip = function(s) assert(type(s) == "string") TIPS[s] = true end,
+    open_popup = function(id) POPUP = id end, begin_popup = function(id) if id == POPUP then depth = depth + 1 return true end return false end,
+    end_popup = function() depth = depth - 1 end, close_current_popup = function() POPUP = nil end,
+    menu_item = function(l) MENU[#MENU + 1] = l return l == CHOOSE end,
     begin_window = function() depth = depth + 1 end, end_window = function() depth = depth - 1 end,
     begin_group = function() depth = depth + 1 end, end_group = function() depth = depth - 1 end,
     begin_child_window = function() depth = depth + 1 end, end_child_window = function() depth = depth - 1 end,
@@ -261,7 +265,7 @@ imgui = {
     push_style_var = function() depth = depth + 1 end, pop_style_var = function(n) depth = depth - n end,
 }
 for _, n in ipairs { "same_line", "spacing", "set_cursor_screen_pos", "set_next_item_width", "set_next_window_size",
-    "set_next_window_pos", "set_tooltip", "tree_pop" } do imgui[n] = function() end end
+    "set_next_window_pos", "tree_pop" } do imgui[n] = function() end end
 
 CFG = { damage_taken = "bad", no_such_setting = true, move_speed = 1.0, keys = { heal = 0x66, nonsense = 5 } }
 dofile(SCRIPT)
@@ -480,12 +484,52 @@ HERE = false tick() tick() eq(drawn("outline_rect"), 0, "gone enemy dropped") cl
 
 ---------------------------------------------------------------- DLC
 local CS = "app.CardGameMaster.calcSum"
+local BET = "app.CardGameMaster.calcPlayerBetAdd"
+local function lost_round() -- setResult: base bet 1, and never less than 0
+    local add
+    fire("app.CardGameMaster.setResult", {}, function() add = fire(BET, {}, gives(2)) return 0 end)
+    return math.max(0, 1 + (add >= 0x80000000 and add - 0x100000000 or add))
+end
+eq(lost_round(), 3, "a lost round costs") set("Losing costs you nothing", true) eq(lost_round(), 0, "a lost round costs nothing")
+eq(fire(BET, {}, gives(2)), 2, "the bet on show stays") set("Losing costs you nothing", false) eq(lost_round(), 3, "costs again")
 eq(fire(CS, { 0, 0, 2, 0 }, gives(14)), 14, "card total") set("Set your total", true) eq(fire(CS, { 0, 0, 2, 0 }, gives(14)), 21, "21")
 slide("card_player_sum", 17) eq(fire(CS, { 0, 0, 2, 0 }, gives(14)), 17, "17") eq(fire(CS, { 0, 0, 1, 1 }, gives(14)), 14, "opponent untouched")
 set("Reveal the opponent's total", true) eq(fire(CS, { 0, 0, 1, 1 }, function(a) return a[4] end), 0, "face-down card counted")
 set("Opponent always busts", true) eq(fire(CS, { 0, 0, 1, 1 }, gives(14)), 1053, "bust")
-local master = obj("master", { IsCardExchangeRequested = false }) S["app.CardGameManager"] = obj("cards", { NowMaster = master })
-set("Deal new cards", true) tick() eq(master.f.IsCardExchangeRequested, true, "new cards")
+local master = obj("master") S["app.CardGameManager"] = obj("cards", { NowMaster = master,
+    ItemTypeData = obj("types", { ItemTypeDataParamList = list {
+        obj("t", { ItemType = 0 }, { get_itemTypeStr = str("NoUse") }), obj("t", { ItemType = 30 }, { get_itemTypeStr = str("Draw_2") }),
+        obj("t", { ItemType = 55 }, { get_itemTypeStr = str("Remove") }), obj("t", { ItemType = 12 }, { get_itemTypeStr = str("BetUp_2p") }), obj("t", { ItemType = 11 }, { get_itemTypeStr = str("BetUp_2") }), obj("t", { ItemType = 20 }, { get_itemTypeStr = str("BetUp_21") }), obj("t", { ItemType = 99 }, { get_itemTypeStr = str("Unknown") }) } }) },
+    { addPlayerHandItemList = function(t) HAND = (HAND or "") .. t .. "," end })
+DATA.NoUse, DATA.Draw_2, DATA.Remove = item_data(0, "None", 1), item_data(0, "2 Card", 1), item_data(0, "Remove", 1)
+local loaded, loadable = true, true
+local card = obj("prefab", {}, { get_Ready = function() return loaded end, get_Exist = function() return loadable end,
+    set_Standby = function() if loadable then loaded = true end end })
+DATA.BetUp_2, DATA.BetUp_2p = item_data(0, "Two-Up", 1), item_data(0, "Two-Up", 1)
+for _, id in ipairs { "BetUp_2", "BetUp_2p", "NoUse", "Draw_2" } do DATA[id].f.ManualMsg = "" end
+DATA.Remove.f.ManualMsg = "Takes <b>100%</b> of\nit."
+for _, id in ipairs { "BetUp_2", "BetUp_2p", "NoUse", "Draw_2", "Remove" } do DATA[id].f.ItemPrefab = card end
+DATA.BetUp_21 = item_data(0, "21 Up", 1) DATA.BetUp_21.f.ItemPrefab = obj("prefab", {}, { get_Ready = false, get_Exist = false })
+inventory.m["isAddItem(System.String, System.Int32)"] = 0
+inventory.m.getEmptySlotNum = function() return SPACE - OWNED end
+OWNED, SPACE, GIVEN = 0, 2, nil for _ = 1, 30 do tick() end click("2 Card##Trump card") MENU, TIPS, HOVER = {}, {}, true ui() HOVER = false
+assert(TIPS["Takes 100 percent of it."], "the game's own description")
+eq(table.concat(MENU, "|"), "2 Card|Remove|Two-Up|Two-Up (Draw 1)", "trump cards the game knows")
+CHOOSE = "Remove" ui() CHOOSE = nil eq(POPUP, nil, "list closed") ui() assert(labels["Remove##Trump card"], "picked")
+local plain, drawn_text = imgui.get_window_draw_list, {}
+imgui.get_window_draw_list = function() return setmetatable({ add_text = function(_, _, _, s) drawn_text[s] = true end,
+    add_triangle_filled = function(_, a, b, c, color) assert(a[1] < c[1] and c[1] < b[1] and a[2] < c[2] and color) ARROW = true end }, { __index = canvas }) end
+CLICK = { ["##Trump card"] = true } ui() CLICK = {} assert(POPUP and ARROW and drawn_text.Remove, "drawn like a combo")
+CHOOSE = "2 Card" ui() CHOOSE = "Remove" CLICK = { ["##Trump card"] = true } ui() CLICK = {} ui() CHOOSE = nil
+imgui.get_window_draw_list = plain ui() assert(labels["Remove##Trump card"], "picked in the drawn list") clean("drawn list: no errors")
+BAGOPEN = true click("Add trump card") eq(HAND, nil, "not with the hand open") BAGOPEN = nil
+click("Add trump card") eq(GIVEN, "Remove 1,", "card in the inventory") eq(HAND, "55,", "and in the hand")
+click("Add trump card") click("Add trump card") eq(HAND, "55,55,", "stops when full")
+OWNED, loaded = 0, false click("Add trump card") tick() eq(HAND, "55,55,55,", "loaded first, then given") clean("trump cards: loaded")
+OWNED, loaded, loadable, REFUSE = 0, false, false, true click("Add trump card") for _ = 1, 10 do tick() end
+eq(HAND, "55,55,55,", "gives up on a card that does not load") assert(ERR:find("Remove refused: ready false")) ERR = nil loaded, loadable, REFUSE = true, true, nil
+OWNED = 0 S["app.CardGameManager"].f.NowMaster = NIL click("Add trump card") eq(HAND, "55,55,55,", "only during a game")
+S["app.CardGameManager"].f.NowMaster = master SPACE, GIVEN = 100, nil clean("trump cards: no errors")
 local gimmick = obj("gimmick", {}, { set_isMotherCheckOK = function(v) NOTICED = v end })
 fire("app.BedRoom.BedRoomMonitoringGimick.checkGimickState", { 0, gimmick }) eq(NOTICED, nil, "she looks")
 set("Marguerite never notices", true) fire("app.BedRoom.BedRoomMonitoringGimick.checkGimickState", { 0, gimmick }) eq(NOTICED, true, "never notices")

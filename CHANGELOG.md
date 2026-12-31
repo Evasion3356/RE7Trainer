@@ -4,6 +4,8 @@
 
 - First version.
 - Read and change the Steroids and Stabilizer levels, on the Player page.
+- 21: add trump cards to your hand. Each one shows the game's own description.
+- 21: a switch that makes lost rounds cost nothing.
 - God mode also covers the food in Bedroom.
 - Add items straight to the inventory. A weapon in the item box is moved, with its loaded rounds.
 - Weapons are added one at a time, and never twice.
