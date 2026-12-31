@@ -955,7 +955,7 @@ local function build_catalog()
                 seen[id] = true
                 local name = item_name(id, data)
                 found[list] = found[list] or {}
-                table.insert(found[list], { id = id, name = name })
+                table.insert(found[list], { id = id, name = name, category = list })
                 uses[name] = (uses[name] or 0) + 1
             end
         end)
@@ -970,14 +970,128 @@ local function build_catalog()
     catalog = found
 end
 
-local function add_item(entry, count)
+-- One weapon of a kind is all the game can handle: with a second one, moving them between the
+-- inventory and the item box fails.
+local WEAPON = 1 -- app.Item.ItemCategoryType
+
+local function add_to_box(entry, count)
     local box = player and player.inventory and player.inventory:call("get_ItemBoxData")
     if not box then last_message = "Load a save first" return end
     local id = sdk.create_managed_string(entry.id)
+    if entry.category == WEAPON then
+        count = 1
+        if player.inventory:call("getTotalStackNumIncludeItemBox", id, false) > 0 then
+            last_message = "You already have " .. entry.name
+            return
+        end
+    end
     if box:call("isCanAddItem", id, count) and box:call("addItem", id, count, nil) then
         last_message = string.format("%s x%d is in the item box", entry.name, count)
     else
         last_message = "The item box does not take that"
+    end
+end
+
+-- Inventory.addItem has ref parameters. This is the game's own list of starting items, which
+-- creates each item, fills up stacks and finds the slots. One list with one entry is reused.
+local give_list, give_entry, give_ids = nil, nil, {}
+
+local function give_one(inventory, id, count)
+    if not give_list then
+        local list = sdk.create_instance("app.AddItemListData"):add_ref()
+        local entry = sdk.create_instance("app.AddItemListData.Data"):add_ref()
+        list:get_field("_AddItems"):call("Add", entry)
+        give_list, give_entry = list, entry
+    end
+    give_entry:set_field("ItemDataID", id)
+    give_entry:set_field("Num", count)
+    give_list:call("addItem2Inventory", inventory)
+end
+
+-- Takes one item out of the item box, with the rounds in it if it is a gun. The game gives
+-- nothing that is still in there, so every copy leaves the box first and the rest go back.
+local function move_from_box(inventory, id, name)
+    local box, copies = inventory:call("get_ItemBoxData"), {}
+    for _ = 1, 200 do
+        local stored = box:call("findItem", id)
+        if not stored then break end
+        copies[#copies + 1] = stored:add_ref()
+        box:call("removeItem(app.ItemBoxData.ItemParam)", stored)
+    end
+    if #copies == 0 then last_message = "The item box does not give " .. name return end
+
+    local ok, err = pcall(give_one, inventory, id, 1)
+    local moved = inventory:call("getTotalStackNum", id, false) > 0
+    local first, left = copies[1], 0
+    if moved then first:set_field("Num", first:get_field("Num") - 1) end
+    for _, stored in ipairs(copies) do
+        local count = stored:get_field("Num")
+        if count > 0 then
+            box:call("get_Items"):call("Add", stored)
+            left = left + count
+        end
+    end
+    if not moved then
+        last_message = name .. " could not be moved, it is still in the item box"
+        if not ok then error(err, 0) end
+        return
+    end
+
+    local rounds = first:get_field("WeaponGunSaveData")
+    if rounds then
+        each(inventory:call("findItems", id, false), function(item)
+            local gun = item:call("get_GameObject"):call("getComponent(System.Type)", sdk.typeof("app.WeaponGun"))
+            if gun then gun:call("setWeaponGunSaveData", rounds) end
+        end)
+    end
+    last_message = name .. " is in the inventory" .. (left > 0 and string.format(", %d more in the item box", left) or "")
+end
+
+local function add_to_inventory(entry, count)
+    local inventory, manager = player and player.inventory, singleton("app.ItemManager")
+    if not inventory or not manager then last_message = "Load a save first" return end
+    local menus = singleton("app.MenuManager")
+    if menus and (menus:call("isOpenInventoryMenu") or menus:call("isOpenItemBoxMenu")) then
+        last_message = "Close the inventory first"
+        return
+    end
+    -- Kept for good: the entry goes on pointing at it.
+    give_ids[entry.id] = give_ids[entry.id] or sdk.create_managed_string(entry.id):add_ref()
+    local id = give_ids[entry.id]
+    local data = manager:call("findItemData", id)
+    if not data then last_message = "The game does not know that item" return end
+    local stack, category = math.max(1, data:get_field("MaxStackNum")), data:get_field("Category")
+    -- The game passes over weapons and key items that are already owned.
+    local single = category == WEAPON or (stack == 1 and category == KEY_ITEM)
+    local before = inventory:call("getTotalStackNum", id, false)
+    if single then
+        if before > 0 then last_message = "You already have " .. entry.name return end
+        if inventory:call("getTotalStackNumIncludeItemBox", id, false) > 0 then
+            if inventory:call("isCanAddItem(System.String, System.Int32)", id, 1) then
+                move_from_box(inventory, id, entry.name)
+            else
+                last_message = "No room for " .. entry.name .. " in the inventory"
+            end
+            return
+        end
+    end
+    local wanted = single and 1 or count
+    local added = 0
+    while added < wanted do -- at most one stack at a time
+        local n = math.min(stack, wanted - added)
+        if not inventory:call("isCanAddItem(System.String, System.Int32)", id, n) then break end
+        give_one(inventory, id, n)
+        local now = inventory:call("getTotalStackNum", id, false) - before
+        local short = now < added + n
+        added = now
+        if short then break end
+    end
+    if added <= 0 then
+        last_message = "No room for " .. entry.name .. " in the inventory"
+    elseif added < wanted then
+        last_message = string.format("%s x%d added, no room for the other %d", entry.name, added, wanted - added)
+    else
+        last_message = string.format("%s x%d is in the inventory", entry.name, added)
     end
 end
 
@@ -1025,7 +1139,8 @@ local function refresh_view()
                 if not data then return end
                 local id = text_of(item:get_field("ItemDataID")) or "?"
                 v.items[#v.items + 1] = { obj = item, name = item_name(id, data),
-                    count = item:call("getStackNum"), max = item:call("getMaxStackNum") }
+                    count = item:call("getStackNum"), max = item:call("getMaxStackNum"),
+                    weapon = data:get_field("Category") == WEAPON }
             end)
             local box, manager = player.inventory:call("get_ItemBoxData"), singleton("app.ItemManager")
             each(box and box:call("get_Items"), function(e)
@@ -1033,7 +1148,7 @@ local function refresh_view()
                 local data = id and manager and manager:call("findItemData", sdk.create_managed_string(id))
                 if not data then return end
                 v.box[#v.box + 1] = { obj = e, name = item_name(id, data), count = e:get_field("Num"),
-                    max = data:get_field("MaxStackNum") }
+                    max = data:get_field("MaxStackNum"), weapon = data:get_field("Category") == WEAPON }
             end)
         end
         if not catalog then build_catalog() end
@@ -2041,7 +2156,7 @@ local function item_rows(title, rows, set)
         for i, row in ipairs(rows) do
             ui.label(row.name, ui.avail() - ui.px(260))
             ui.label(string.format("%d / %d", row.count, row.max), ui.px(80), COLOR.gold)
-            if row.max > 1 then
+            if row.max > 1 and not row.weapon then
                 ui.buttons({ { "+10##" .. title .. i, function() set(row, row.count + 10) end },
                     { "Fill##" .. title .. i, function() set(row, math.max(row.max, row.count)) end } })
             else
@@ -2056,7 +2171,7 @@ local function page_items()
         ui.main_button("Open item box", open_item_box)
         ui.note("Works anywhere you could open the inventory.")
     end)
-    ui.card("Add to the item box", function()
+    ui.card("Add items", function()
         if not catalog then ui.note("Load a save first.") return end
         local labels, lists = {}, {}
         for _, c in ipairs(CATEGORIES) do
@@ -2074,14 +2189,18 @@ local function page_items()
         item_index = math.min(item_index, #names)
         changed, i = ui.combo("Item", item_index, names)
         if changed then item_index = i end
-        ui.label("Count", ui.px(90))
-        imgui.set_next_item_width(ui.avail())
-        changed, i = imgui.slider_int("##count", item_count, 1, 100)
-        if changed then item_count = i end
-        local entry, count = lists[item_category][item_index], item_count
-        ui.main_button("Add item", function() add_item(entry, count) end)
+        local entry = lists[item_category][item_index]
+        if entry.category ~= WEAPON then
+            ui.label("Count", ui.px(90))
+            imgui.set_next_item_width(ui.avail())
+            changed, i = imgui.slider_int("##count", item_count, 1, 100)
+            if changed then item_count = i end
+        end
+        local count = item_count
+        ui.main_button("Add to inventory", function() add_to_inventory(entry, count) end)
+        ui.buttons({ { "Add to item box", function() add_to_box(entry, count) end } })
         ui.buttons({ { "Read the item list again", build_catalog, "For example after starting a DLC." } })
-        ui.note("Take the items out of the item box. Key items can confuse the story.")
+        ui.note("What does not fit in the inventory still fits in the item box. Key items can confuse the story.")
     end)
     item_rows("Inventory", view.items, function(row, n) row.obj:call("setStackNum", n) end)
     item_rows("Item box", view.box, function(row, n) row.obj:set_field("Num", n) end)

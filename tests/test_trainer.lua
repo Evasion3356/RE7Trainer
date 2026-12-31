@@ -85,10 +85,27 @@ local slot = obj("slot", { ItemBehavior = obj("item2", { ItemDataID = "Herb" },
     { get_ItemData = DATA.Herb, getStackNum = 1, getMaxStackNum = 5 }) })
 local boxed = obj("boxed", { ItemDataID = "Herb", Num = 2 })
 local ROOM, ADDED, SIZE = true, nil, 0
-local box = obj("box", {}, { get_Items = list { boxed }, isCanAddItem = function() return ROOM end,
+local box = obj("box", {}, { get_Items = function()
+        local l = list { boxed }
+        l.m.Add = function(p) STORED[#STORED + 1] = p end
+        return l
+    end, isCanAddItem = function() return ROOM end,
+    findItem = function() return STORED[1] end,
+    ["removeItem(app.ItemBoxData.ItemParam)"] = function(p) assert(p == STORED[1]) table.remove(STORED, 1) end,
     addItem = function(id, n, extra) ADDED = id.m.ToString .. " " .. n .. " " .. tostring(extra) return true end })
 local inventory = obj("inventory", {}, { get_ItemBoxData = box, get_ItemList = list { item, slot },
-    get_ExtendLv = function() return SIZE end, setExtendLv = function(n) SIZE = n end })
+    get_ExtendLv = function() return SIZE end, setExtendLv = function(n) SIZE = n end,
+    findItems = function() return list { obj("new gun", {}, { get_GameObject = obj("new gun go", {}, {
+        ["getComponent(System.Type)"] = obj("gun", {}, { setWeaponGunSaveData = function(r) ROUNDS = r end }) }) }) } end,
+    getTotalStackNum = function() return OWNED end, getTotalStackNumIncludeItemBox = function() return OWNED + in_box() end,
+    ["isCanAddItem(System.String, System.Int32)"] = function() return OWNED < SPACE end })
+OWNED, SPACE, STORED = 0, 100, {}
+local rounds = obj("rounds")
+function in_box() local n = 0 for _, p in ipairs(STORED) do n = n + p.f.Num end return n end
+local function store(...) -- one entry per number
+    STORED = {}
+    for i, n in ipairs { ... } do STORED[i] = obj("stored", { Num = n, WeaponGunSaveData = i == 1 and rounds or obj("other rounds") }) end
+end
 local EVENT = false
 damage.f.StimulantLevel, damage.f.PlayerMaxHealthTable = 1, obj("mht", { MaxHealthList = list { 1000.0, 1200.0, 1500.0 } })
 damage.m.setStimulantLevel = function(n) damage.f.StimulantLevel = n end
@@ -118,6 +135,7 @@ local scene = obj("scene", {}, { set_TimeScale = function(n) TS = n end })
 local S = {
     ["app.ObjectManager"] = obj("om", {}, { ["getPlayer()"] = function() return PLAYING and player_go or nil end }),
     ["app.MenuManager"] = obj("menus", {}, {
+        isOpenInventoryMenu = function() return BAGOPEN == true end, isOpenItemBoxMenu = false,
         isCanOpenInventoryScreen = function() return CANOPEN == true end,
         openItemBoxMenu = function(mode, fade) BOXES = mode .. " " .. fade return obj("handle") end,
     }),
@@ -148,7 +166,20 @@ sdk = {
     float_to_ptr = function(x) assert(math.type(x) == "float", "float_to_ptr needs a float") return x end,
     to_managed_object = function(a) return ptr[to_int(a)] end,
     create_managed_string = str,
-    create_instance = function(t) return t:find("Query") and query or result end,
+    create_instance = function(t)
+        if t == "app.AddItemListData.Data" then return obj("entry", { ItemDataID = "", Num = 1 }) end
+        if t == "app.AddItemListData" then
+            local entries = {}
+            return obj("give", { _AddItems = obj("List", {}, { Add = function(e) entries[#entries + 1] = e end }) }, {
+                addItem2Inventory = function(inv)
+                    assert(#entries == 1 and inv.kind == "inventory")
+                    if REFUSE or in_box() > 0 then return end
+                    local n = math.min(entries[1].f.Num, SPACE - OWNED)
+                    GIVEN = (GIVEN or "") .. entries[1].f.ItemDataID.m.ToString .. " " .. n .. "," OWNED = OWNED + n
+                end })
+        end
+        return t:find("Query") and query or result
+    end,
     get_primary_camera = function() return obj("cam", {}, { get_FOV = 60.0,
         get_WorldMatrix = { [2] = v3(0, 0, 1), [3] = v3(0, 1, 0) } }) end,
     find_type_definition = function(t)
@@ -219,7 +250,7 @@ imgui = {
     invisible_button = function(l) return l == NAV or CLICK[l] == true end,
     checkbox = function(l, v) assert(type(v) == "boolean", l) labels[l] = true return changed(CHECK, l, v) end,
     slider_float = function(l, v) assert(math.type(v) == "float", l) return changed(SLIDE, l, v) end,
-    slider_int = function(l, v) assert(math.type(v) == "integer", l) return changed(SLIDE, l, v) end,
+    slider_int = function(l, v) assert(math.type(v) == "integer", l) labels[l] = true return changed(SLIDE, l, v) end,
     combo = function(l, v, t) assert(t[v], l .. " index") labels[l] = t return changed(PICK, l, v) end,
     is_item_hovered = function() return false end,
     begin_window = function() depth = depth + 1 end, end_window = function() depth = depth - 1 end,
@@ -364,7 +395,20 @@ eq(#labels["##Area"], 8, "eight areas") click("Teleport") eq(math.type(POS.x), "
 ---------------------------------------------------------------- items
 tick() ui() eq(table.concat(labels["##Category"], "|"), "Ammo|Weapons|Materials|Key items", "categories")
 PICK = { ["##Category"] = 2 } ui() PICK = {} ui() eq(table.concat(labels["##Item"], "|"), "Knife|Knife [CKnife]", "same names told apart")
-click("Add item") eq(ADDED, "Knife 10 nil", "added to the box") ROOM, ADDED = false, nil click("Add item") eq(ADDED, nil, "full box")
+click("Add to item box") eq(ADDED, "Knife 1 nil", "one weapon to the box") eq(labels["##count"], nil, "no count for weapons") ROOM, ADDED = false, nil click("Add to item box") eq(ADDED, nil, "full box")
+click("Add to inventory") eq(GIVEN, "Knife 1,", "one weapon, whatever the count") GIVEN = nil
+click("Add to inventory") eq(GIVEN, nil, "weapon already owned") ROOM, ADDED = true, nil click("Add to item box") eq(ADDED, nil, "no second weapon in the box")
+OWNED = 0 store(1) click("Add to item box") eq(ADDED, nil, "nor with one in the box")
+click("Add to inventory") eq(GIVEN, "Knife 1,", "moved out of the box") eq(in_box(), 0, "box let go") eq(OWNED, 1, "in the inventory") eq(ROUNDS, rounds, "rounds kept")
+OWNED, ROUNDS = 0, nil store(1, 1) click("Add to inventory") eq(OWNED, 1, "one of two moved") eq(#STORED, 1, "the other stays") eq(ROUNDS, rounds, "its own rounds")
+OWNED = 0 store(10) click("Add to inventory") eq(OWNED, 1, "one of a pile moved") eq(in_box(), 9, "the pile stays") clean("move: no errors")
+OWNED, REFUSE = 0, true store(1, 1) click("Add to inventory") eq(in_box(), 2, "all put back when the game refuses") eq(OWNED, 0, "none moved") REFUSE = nil
+SPACE = 0 click("Add to inventory") eq(in_box(), 2, "stays in the box without room") SPACE, STORED, GIVEN = 100, {}, nil
+PICK = { ["##Category"] = 1 } ui() PICK = {} SLIDE = { ["##count"] = 70 } ui() SLIDE = {}
+BAGOPEN = true click("Add to inventory") eq(GIVEN, nil, "not with the bag open") BAGOPEN = nil
+click("Add to inventory") eq(GIVEN, "HandgunBullet 30,HandgunBullet 30,HandgunBullet 10,", "stack by stack") GIVEN = nil
+click("Add to inventory") eq(GIVEN, "HandgunBullet 30,", "stops when full") eq(OWNED, 100, "filled") GIVEN = nil
+click("Add to inventory") eq(GIVEN, nil, "no room") clean("inventory: no errors")
 click("Open item box") eq(BOXES, nil, "box stays shut when the inventory would")
 CANOPEN = true click("Open item box") eq(BOXES, "0 1.0", "box opened") clean("item box: no errors")
 BOXES = nil tap(0x6F) tick() eq(BOXES, "0 1.0", "box opened by hotkey")

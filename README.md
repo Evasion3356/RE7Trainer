@@ -16,7 +16,7 @@ A trainer for Resident Evil 7 biohazard (the DirectX 12 version), as a single sc
 - **Combat**: ammo, unlimited items, recoil, spread, reload speed, aim assist, one-hit kills, damage dealt, enemy AI, the gun in hand.
 - **ESP and aimbot**: also a triggerbot.
 - **Teleport**: save, load, undo, and 86 places.
-- **Items**: open the item box anywhere, add to the item box, change stacks, inventory size.
+- **Items**: open the item box anywhere, add to the inventory or the item box, change stacks, inventory size.
 - **World**: item vision, highlighted interactables, full map, locked doors, difficulty, play time, restarts.
 - **DLC**: 21, Bedroom, Nightmare, Not a Hero, Jack's 55th Birthday.
 - **Hotkeys** and **Status**.

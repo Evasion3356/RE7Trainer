@@ -39,6 +39,9 @@ database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot ma
   The full item list is `ItemManager._ItemSettings`; the enum `app.ItemID` lacks tapes and many keys.
 - Upgrades: Steroids = `Stimulant` (`PlayerDamageController.StimulantLevel`), Stabilizer = `Depressant`
   (`PlayerMotionController.DepressantLevel`). Both are in `PlayerSaveDataClass`; not `PlayerGrowthManager`.
+- Adding to the inventory: `AddItemListData.addItem2Inventory`, as `Inventory.addItem` has ref parameters. It adds one stack
+  at most per entry and passes over weapons and key items (max stack 1) already owned, item box included.
+  Two of one weapon break moving between inventory and item box, so the trainer never makes a second: it moves the boxed one.
 - Item box: `MenuManager.openItemBoxMenu(0, 1.0)`, as `app.fsm.OpenMenuItemBox.start`. Guarded by `isCanOpenInventoryScreen`.
 - Enemy names: from what the em#### classes do. Not yet compared with the game.
 - Item vision ("Megusuri"): `MegusuriTime` counts up to `MegusuriMaxTime`.
