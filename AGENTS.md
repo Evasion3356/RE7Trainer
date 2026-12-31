@@ -43,6 +43,11 @@ database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot ma
   at most per entry and passes over weapons and key items (max stack 1) already owned, item box included.
   Two of one weapon break moving between inventory and item box, so the trainer never makes a second: it moves the boxed one.
 - Item box: `MenuManager.openItemBoxMenu(0, 1.0)`, as `app.fsm.OpenMenuItemBox.start`. Guarded by `isCanOpenInventoryScreen`.
+- End of Zoe: gauntlets are `CH9_WP000`, `CH9_WP001` and `CH9_WP006` (both hands). `CH9GauntletChargeGauge.ChargeLevel` decides the punch when it is let go.
+  Its voice is a `MessageTrack` in the wind-up animation (`pl9000_Gauntlet*_Attack-*-Charge_Start`, in `re_dlc_stm_530611.pak`): "Charging" on frames 36
+  (both hands: 43) to 181, then "Charge complete". `SequenceController.requestMessage` gets it every frame. Jumping to a frame inside a message starts it again.
+  The held pose (`*-Charge_Loop`) shakes the arm in the unchanged game. Its clip has no keys, so the trainer stops it with `TreeLayer.set_Speed(0)`.
+  One arm animation plays on several layers at once (`app.PlayerDefine.Layer`): move or stop all of them, or the arm jitters.
 - 21 trump cards: an inventory item named after `CardGameItem.ItemType` plus an entry in `CardGameManager.PlayerHandItemList`.
   `addPlayerHandItem` also opens the explanation menu that the FSM waits for, so the trainer adds both parts itself.
   `addItem2Inventory` silently skips an item whose prefab is not loaded (`set_Standby`, then `get_Ready`).

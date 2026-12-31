@@ -14,6 +14,7 @@ REFramework's shared/sdk/RETypeDB.hpp and RETypeDefinition.hpp. Notes:
 - Small getters are often merged or inlined, so "calls" can miss or mislabel them.
 """
 import bisect
+import functools
 import mmap
 import pickle
 import struct
@@ -131,7 +132,8 @@ class Exe:
             for f in range(t["first_method"], t["first_method"] + t["num_methods"]):
                 out.write(self.describe_method(f) + "\n")
 
-    def symbols(self):
+    @functools.cached_property
+    def _symbols(self):
         """-> {address: [names]}, {name: [addresses]}
 
         Each type has a 0x38 byte record: u32 type id at +0, u32 method count at +0xC
@@ -187,20 +189,33 @@ class Exe:
                 if x.mnemonic == "int3" or (x.mnemonic in ("ret", "jmp") and x.address >= furthest):
                     break
 
-    def callers(self, name):
+    def symbols(self):
+        return self._symbols
+
+    @functools.cached_property
+    def _calls(self):
+        """-> (sites, targets) of everything in the code that looks like a call or a jump"""
         import numpy as np
-        by_address, by_name = self.symbols()
-        targets = by_name.get(name) or sys.exit(f"No address known for {name}")
         text, size, raw = self.sections[".text"]
         code = np.frombuffer(self.m, dtype=np.uint8, count=size, offset=raw)
         at = np.nonzero((code[:-5] == 0xE8) | (code[:-5] == 0xE9))[0]
         rel = sum(code[at + 1 + i].astype(np.int64) << (8 * i) for i in range(4))
         rel = np.where(rel >= 2 ** 31, rel - 2 ** 32, rel)
-        starts = sorted(by_address)
+        return text + at, text + at + 5 + rel
+
+    @functools.cached_property
+    def _starts(self):
+        return sorted(self.symbols()[0])
+
+    def callers(self, name):
+        by_address, by_name = self.symbols()
+        targets = by_name.get(name) or sys.exit(f"No address known for {name}")
+        sites, called = self._calls
+        starts = self._starts
         for target in targets:
             print(f"{name} {target:#x}")
-            found = {by_address[starts[bisect.bisect_right(starts, int(text + s)) - 1]][0]
-                     for s in at[text + at + 5 + rel == target]}
+            found = {by_address[starts[bisect.bisect_right(starts, int(s)) - 1]][0]
+                     for s in sites[called == target]}
             for caller in sorted(found):
                 print("   ", caller)
 

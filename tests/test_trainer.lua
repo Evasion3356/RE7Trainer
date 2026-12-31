@@ -185,7 +185,7 @@ sdk = {
     find_type_definition = function(t)
         return {
             get_field = function(_, f)
-                return { get_data = function() return f end, get_offset_from_base = function() SHAKES = (SHAKES or 0) + 16 return SHAKES end }
+                return { get_data = function() return f end, get_offset_from_base = function() if f == "MessageID" then return 0x28 end SHAKES = (SHAKES or 0) + 16 return SHAKES end }
             end,
             get_fields = function()
                 local out = { { get_name = function() return "NoName" end, is_static = function() return true end } }
@@ -538,6 +538,45 @@ click("Make her come now") eq(CAME, true, "she comes")
 local bed = S["app.BedRoom.BedRoomManager"]
 tick() eq(bed.f.CurrentDamageCount, 2, "meals count") set("God mode", true) tick() eq(bed.f.CurrentDamageCount, 0, "meals forgotten in god mode")
 set("God mode", false) clean("meals: no errors")
+local gauge = obj("gauge", { IsCharging = true, ChargeLevel = 0 }) gauge.m.setChargeLevel = function(n) gauge.f.ChargeLevel = n end
+local GU, RW = "app.CH9GauntletChargeGauge.update", "app.CH9WeaponThrowable.reduceWeapon"
+local function charge(held) gauge.f.IsCharging, gauge.f.ChargeLevel = held, 0 fire(GU, { 0, gauge }, function() gauge.f.IsCharging = false end) return gauge.f.ChargeLevel end
+eq(charge(true), 0, "charges slowly") set("Gauntlets charge instantly", true) eq(charge(true), 2, "charged at once") eq(charge(false), 0, "only while held")
+local MC, RM, FRAME = "app.CH9PlayerMelee.<>c__DisplayClass70_0.<processMeleeChargeStart>b__", "app.SequenceController.requestMessage", 0.0
+local FRAME2, SPEED2, FRAME3 = 0.0, 1.0, 7.0
+second_layer = obj("layer", {}, { get_MotionID = 207, get_MotionBankID = 9, set_Frame = function(f) FRAME2 = f end, get_Speed = function() return SPEED2 end, set_Speed = function(v) SPEED2 = v end })
+other_layer = obj("layer", {}, { get_MotionID = 1, get_MotionBankID = 9, set_Frame = function(f) FRAME3 = f end })
+local charge_layer = obj("layer", {}, { get_MotionID = 207, get_MotionBankID = 9, get_Frame = function() return FRAME end, set_Frame = function(f) FRAME = f end, get_EndFrame = 239.0,
+    get_Interpolating = function() return BLENDING end, get_InterpolationCountDownFrame = 9.0, get_InterpolationFrame = 10.0 })
+local melee = obj("melee", { Motion = obj("motion", {}, { getLayer = function(i) return ({ [0] = other_layer, charge_layer, second_layer })[i] end, getLayerCount = 3 }) })
+local step, track = obj("step", { ["<>4__this"] = melee }), obj("track") track.words = {}
+local base = sdk.find_type_definition("app.SequenceTrackObject.MessageTrack"):get_field("MessageID"):get_offset_from_base()
+function track:read_dword(at) return self.words[(at - base) // 4 + 1] end
+function track:write_dword(at, v) self.words[(at - base) // 4 + 1] = v end
+local LINES = { charging = { 0xc16b53f8, 0x4bdf3f06, 0x3c58688b, 0x65bc85c6 }, complete = { 0x88419afd, 0x4991613d, 0x2e15bea6, 0xbf09c548 }, other = { 1, 2, 3, 4 } }
+local function say(line) track.words = { table.unpack(LINES[line]) } local heard = "nothing"
+    fire(RM, { 0, obj("sequence"), track }, function() for n, w in pairs(LINES) do if table.concat(w, " ") == table.concat(track.words, " ") then heard = n end end end)
+    eq(table.concat(track.words, " "), table.concat(LINES[line], " "), "track put back") return heard end
+local function wind_up(from) FRAME = from or 5.0 fire(MC .. "0", { 0, step }) fire(MC .. "1", { 0, step, obj("arg", { LayerIndex = 1 }) }) return FRAME end
+eq(wind_up(), 180.0, "begins with the fist back") eq(say("charging"), "complete", "says complete") eq(say("charging"), "nothing", "once") eq(say("complete"), "nothing", "and not again at the top")
+local function go_on(at) FRAME = at fire(MC .. "1", { 0, step, obj("arg", { LayerIndex = 1 }) }) return FRAME end
+eq(go_on(184.0), 184.0, "full charge is heard") BLENDING = true eq(go_on(186.0), 185.0, "the blend ends first") BLENDING = false eq(go_on(190.0), 238.0, "then the held pose") eq(go_on(238.5), 238.5, "once") eq(say("other"), "other", "other lines stay")
+eq(wind_up(190.0), 190.0, "never back") eq(say("charging"), "complete", "next punch")
+set("Gauntlets charge instantly", false) eq(wind_up(), 5.0, "normal when off") eq(say("charging"), "charging", "charging when off") eq(say("complete"), "complete", "complete when off")
+set("Gauntlets charge instantly", true) clean("gauntlet voice: no errors")
+local SPEED = 1.25 charge_layer.m.get_Speed = function() return SPEED end charge_layer.m.set_Speed = function(v) SPEED = v end
+local function hold() fire("app.CH9PlayerMelee.<>c__DisplayClass71_0.<processMeleeChargeLoop>b__1", { 0, step, obj("arg", { LayerIndex = 1 }) }) end
+FRAME = 0.0 hold() eq(SPEED, 0.0, "arm held still") eq(FRAME, 103.0, "in the steadiest pose") eq(FRAME2, 103.0, "on every layer with it") eq(SPEED2, 0.0, "both stopped") eq(FRAME3, 7.0, "not the others") FRAME = 104.0 hold() eq(FRAME, 103.0, "and put back") tick() hold() tick() hold() eq(SPEED, 0.0, "as long as it is held")
+tick() eq(SPEED, 0.0, "one frame later") tick() eq(SPEED, 1.25, "moves again when let go") eq(SPEED2, 1.0, "both") tick() eq(SPEED, 1.25, "left alone then")
+hold() eq(SPEED, 0.0, "next punch") set("Gauntlets charge instantly", false) hold() tick() hold() tick() eq(SPEED, 1.25, "moves when switched off") hold() eq(SPEED, 1.25, "shakes when off")
+set("Gauntlets charge instantly", true) hold() cbs.on_script_reset() eq(SPEED, 1.25, "moves when scripts are reset") clean("held arm: no errors")
+r, skipped = fire(RW, { 0, gauge }) eq(skipped, false, "throwable used up") set("Unlimited throwing weapons", true)
+r, skipped = fire(RW, { 0, gauge }) eq(skipped, true, "throwable kept") local plain_type = status.get_type_definition
+status.get_type_definition = function(self) local t = plain_type(self)
+    return { is_a = function(_, n) return n == "app.CH9PlayerStatus" or t:is_a(n) end } end
+DATA.CH9_WP001, OWNED, SPACE, STORED, GIVEN = item_data(1, "AMG-78", 1), 0, 100, {}, nil
+for _ = 1, 3 do tick() end click("AMG-78") eq(GIVEN, "CH9_WP001 1,", "gauntlet added") status.get_type_definition, GIVEN = plain_type, nil
+clean("End of Zoe: no errors")
 local AJ, SJ, SCRAP = "app.PlayerJunkPartsManager.addJunkParts", "app.PlayerJunkPartsManager.subJunkParts", 0
 local function add(a) SCRAP = SCRAP + a[3] end
 S["app.PlayerJunkPartsManager"] = obj("junk", {}, { get_CurrentJunkPartsCount = function() return SCRAP end,

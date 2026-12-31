@@ -72,6 +72,8 @@ local cfg = {
     crusher_speed = 1.0,
     craft_free = false,
     hero_air = false,
+    zoe_charge = false,
+    zoe_throwables = false,
     hero_grenades = false,
     hero_throw = 1.0,
     jack_finish = false,
@@ -669,6 +671,126 @@ hook("app.CardGameMaster", "calcPlayerBetAdd", nil, function(ret)
     return ret
 end)
 
+-- Joe's gauntlets. update reads the charge from the animation, where 2 is the top level, and
+-- clears IsCharging, so whether the punch is held has to be noted before.
+hook("app.CH9GauntletChargeGauge", "update", function(args)
+    local gauge = cfg.zoe_charge and this_of(args)
+    thread.get_hook_storage().gauge = gauge and gauge:get_field("IsCharging") and gauge or nil
+end, function(ret)
+    local gauge = thread.get_hook_storage().gauge
+    if gauge then gauge:call("setChargeLevel", 2) end
+    return ret
+end)
+
+-- The gauntlet's voice is a message in the wind-up animation: "Charging" from frame 36 (both hands:
+-- 43) to 181, then "Charge complete". The game asks for the current one again every frame. The
+-- first becomes "Charge complete", and the rest of that wind-up stays silent.
+local CHARGING = { 0xc16b53f8, 0x4bdf3f06, 0x3c58688b, 0x65bc85c6 } -- c16b53f8-3f06-4bdf-8b68-583cc685bc65
+local COMPLETE = { 0x88419afd, 0x4991613d, 0x2e15bea6, 0xbf09c548 } -- 88419afd-613d-4991-a6be-152e48c509bf
+local MESSAGE_ID = sdk.find_type_definition("app.SequenceTrackObject.MessageTrack"):get_field("MessageID"):get_offset_from_base()
+local FULL_FROM, FULL_TO = 180.0, 185.0 -- where the sounds of a full charge begin, at 181 and 184
+local complete_said, wind_up_step = false, nil
+local function is_message(track, id)
+    for i = 1, 4 do
+        if track:read_dword(MESSAGE_ID + 4 * (i - 1)) ~= id[i] then return false end
+    end
+    return true
+end
+local function set_message(track, id)
+    for i = 1, 4 do track:write_dword(MESSAGE_ID + 4 * (i - 1), id[i]) end
+end
+hook("app.CH9PlayerMelee.<>c__DisplayClass70_0", "<processMeleeChargeStart>b__0", function()
+    complete_said, wind_up_step = false, "begin"
+end, pass)
+-- The game plays one arm animation on several layers at once (app.PlayerDefine.Layer: both arms,
+-- the right hand, the arm reference). They have to stay together. The first one is the main one.
+local function arm_layers(args)
+    local melee = this_of(args):get_field("<>4__this")
+    local motion = melee:get_field("Motion")
+    local index = sdk.to_managed_object(args[3]):get_field("LayerIndex")
+    local main = motion:call("getLayer", index)
+    if not main then return nil end
+    local layers, bank, id = { main }, main:call("get_MotionBankID"), main:call("get_MotionID")
+    for i = 0, motion:call("getLayerCount") - 1 do
+        local layer = i ~= index and motion:call("getLayer", i)
+        if layer and layer:call("get_MotionID") == id and layer:call("get_MotionBankID") == bank then layers[#layers + 1] = layer end
+    end
+    return layers
+end
+local function set_frames(layers, frame)
+    for _, layer in ipairs(layers) do layer:call("set_Frame", frame) end
+end
+-- Of the wind-up only the sounds of a full charge are left, and the blend from the pose before.
+-- The held pose follows its last frame.
+hook("app.CH9PlayerMelee.<>c__DisplayClass70_0", "<processMeleeChargeStart>b__1", function(args)
+    if not wind_up_step or not cfg.zoe_charge then return end
+    local layers = arm_layers(args)
+    if not layers then return end
+    local frame = layers[1]:call("get_Frame")
+    if wind_up_step == "begin" then
+        wind_up_step = "sounds"
+        if frame < FULL_FROM then set_frames(layers, FULL_FROM) end
+    elseif frame >= FULL_TO then
+        if layers[1]:call("get_Interpolating") then
+            set_frames(layers, FULL_TO)
+        else
+            wind_up_step = nil
+            set_frames(layers, math.max(frame, layers[1]:call("get_EndFrame") - 1.0))
+        end
+    end
+end, pass)
+
+-- The game's animation of the held pose shakes the arm, up to 3 degrees a frame, for as long as the
+-- punch is held. Nothing else is in it, so it can stand still.
+local STILL_FRAME = 103.0 -- where it shakes the least
+local still -- { layers, speeds, seen }
+local function let_go()
+    if not still then return end
+    local was = still
+    still = nil
+    for i, layer in ipairs(was.layers) do pcall(function() layer:call("set_Speed", was.speeds[i]) end) end
+end
+local function update_held_arm() -- before the game's own update: nobody held the pose since the last one
+    if still and not still.seen then let_go() end
+    if still then still.seen = false end
+end
+hook("app.CH9PlayerMelee.<>c__DisplayClass71_0", "<processMeleeChargeLoop>b__1", function(args)
+    if not cfg.zoe_charge then return end
+    if not still then
+        local layers = arm_layers(args)
+        if not layers then return end
+        still = { layers = layers, speeds = {} }
+        for i, layer in ipairs(layers) do
+            local speed = layer:call("get_Speed")
+            still.speeds[i] = speed > 0.0 and speed or 1.0
+            layer:call("set_Speed", 0.0)
+        end
+    end
+    still.seen = true
+    set_frames(still.layers, STILL_FRAME) -- should the engine not go by the speed
+end, pass)
+hook("app.SequenceController", "requestMessage", function(args)
+    if not cfg.zoe_charge then return end
+    local track = sdk.to_managed_object(args[3])
+    if not track then return end
+    local charging = is_message(track, CHARGING)
+    if not charging and not is_message(track, COMPLETE) then return end
+    if complete_said then return SKIP end
+    complete_said = true
+    if charging then
+        set_message(track, COMPLETE)
+        thread.get_hook_storage().track = track -- the game goes on using it
+    end
+end, function(ret)
+    local track = thread.get_hook_storage().track
+    if track then set_message(track, CHARGING) end
+    return ret
+end)
+-- The game skips the same step for its own reward, Infinite Weapons.
+hook("app.CH9WeaponThrowable", "reduceWeapon", function()
+    if cfg.zoe_throwables then return SKIP end
+end, pass)
+
 -- Marguerite's food is no hit: this lowers the health itself, and counts up to a scripted death
 -- (see update_dlc).
 hook("app.BedRoom.BedRoomManager", "addDamageCount", function()
@@ -1262,6 +1384,7 @@ local function refresh_view()
     if v.cards and not trumps then build_trumps() end
     v.bedroom = singleton("app.BedRoom.BedRoomManager") ~= nil
     v.hero = singleton("app.CH8GameManager") ~= nil
+    v.zoe = player ~= nil and is_a(player.status, "app.CH9PlayerStatus")
     v.birthday = singleton("app.BirthdayGameMaster") ~= nil
     view = v
 end
@@ -1687,6 +1810,7 @@ re.on_application_entry("BeginRendering", function() targeting("esp", update_esp
 re.on_frame(function() targeting("esp drawing", draw_esp) end)
 
 re.on_pre_application_entry("UpdateBehavior", function()
+    update_held_arm()
     guarded("player", resolve_player)
     guarded("player options", update_player)
     guarded("flashlight", update_light)
@@ -1714,6 +1838,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
 end)
 
 re.on_script_reset(function()
+    let_go()
     pcall(unfreeze_all)
     pcall(restore_highlight)
     pcall(restore_light)
@@ -2409,6 +2534,20 @@ local function page_dlc()
         ui.toggle("Unlimited grenades", "hero_grenades")
         ui.multiplier("Throw speed", "hero_throw", 0.5, 10.0)
     end)
+    ui.card("End of Zoe" .. (view.zoe and "  (running)" or ""), function()
+        ui.toggle("Gauntlets charge instantly", "zoe_charge")
+        ui.toggle("Unlimited throwing weapons", "zoe_throwables")
+        if view.zoe then
+            ui.label("Add gauntlet", ui.px(140))
+            local list = {}
+            for i, g in ipairs({ { "CH9_WP001", "AMG-78" }, { "CH9_WP000", "AMG-78A" }, { "CH9_WP006", "AMG-Dual" } }) do
+                list[i] = { g[2], function() add_to_inventory({ id = g[1], name = g[2] }, 1) end }
+            end
+            ui.buttons(list)
+        else
+            ui.note("Start End of Zoe to add a gauntlet.")
+        end
+    end)
     ui.card("Jack's 55th Birthday" .. (view.birthday and "  (running)" or ""), function()
         ui.toggle("Clear courses at the start", "jack_finish")
         ui.buttons({ { "Clear this course now", finish_course } })
@@ -2463,7 +2602,7 @@ local PAGES = {
     { "Items", page_items, {} },
     { "World", page_world, { "item_vision", "highlight", "open_doors", "full_map" } },
     { "DLC", page_dlc, { "card_player", "card_safe", "card_banker", "card_reveal", "bedroom_unnoticed", "scrap_free",
-        "scrap_mult", "crusher_speed", "craft_free", "hero_air", "hero_grenades", "hero_throw", "jack_finish",
+        "scrap_mult", "crusher_speed", "craft_free", "hero_air", "hero_grenades", "hero_throw", "zoe_charge", "zoe_throwables", "jack_finish",
         "jack_bonus_mult", "jack_bonus_infinite", "jack_blaster", "jack_satiety_mult", "jack_satiety_full" } },
     { "Hotkeys", page_hotkeys, {} },
     { "Status", page_status, {} },

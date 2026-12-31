@@ -103,13 +103,15 @@ if args.sdk and args.exe:
         elif line.startswith("  M virtual "):
             virtual.add(f"{type_name}::{re.search(r'([^ ]+)[(]', line)[1]}")
     hooked = {name.partition("(")[0] for name in hooked}
-    for name in sorted(hooked - virtual):  # virtual methods are called through a table
+    # Virtual methods are called through a table, and compiler-made callbacks through a delegate.
+    callbacks = {name for name in hooked if ">b__" in name}
+    for name in sorted(hooked - virtual - callbacks):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             exe.callers(name)
         if not re.search(r"^ {4}", out.getvalue(), re.M):
             unused.append(name)
-    print(f"{len(hooked)} methods hooked by name, never called: {unused or 'none'}")
+    print(f"{len(hooked)} methods hooked by name, never called: {unused or 'none'} (callbacks, not checked: {len(callbacks)})")
     failed |= bool(unused)
 
     at_address, addresses = exe.symbols()

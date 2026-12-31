@@ -18,7 +18,7 @@ A trainer for Resident Evil 7 biohazard (the DirectX 12 version), as a single sc
 - **Teleport**: save, load, undo, and 86 places.
 - **Items**: open the item box anywhere, add to the inventory or the item box, change stacks, inventory size.
 - **World**: item vision, highlighted interactables, full map, locked doors, difficulty, play time, restarts.
-- **DLC**: 21, Bedroom, Nightmare, Not a Hero, Jack's 55th Birthday.
+- **DLC**: 21, Bedroom, Nightmare, Not a Hero, End of Zoe, Jack's 55th Birthday.
 - **Hotkeys** and **Status**.
 
 Default hotkeys (numpad): 1 god mode, 2 no reload, 3 unlimited items, 4 one-hit kills, 5 enemy AI off, 6 heal,
