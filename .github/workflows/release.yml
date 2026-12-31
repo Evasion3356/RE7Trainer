@@ -1,5 +1,5 @@
 # Builds the release zip, publishes it as a GitHub release and uploads it to
-# Nexus Mods (https://www.nexusmods.com/residentevil7).
+# Nexus Mods (https://www.nexusmods.com/residentevil7/mods/404).
 #
 # Runs when a version tag (e.g. 1.0.0) is pushed, or by hand from the Actions
 # tab ("Run workflow") for a tag that already exists. Steps: run the tests, build
@@ -11,8 +11,7 @@
 # Nexus needs the NEXUS_API_KEY repository secret. NEXUS_MOD_ID is the mod's v3
 # API id, not the number in the mod page URL. NEXUS_FILE_ID is the main file to
 # add versions to. A tag push skips Nexus when it already shows that version, so
-# tagging a version that was uploaded by hand (as 1.0.0 is) doesn't duplicate it.
-# While the ids below are empty, the Nexus steps are skipped.
+# tagging a version that was uploaded by hand (as 1.0.0 was) doesn't duplicate it.
 #
 # Adapted from the release.yml vendored into the DMF mod repos.
 
@@ -38,9 +37,9 @@ env:
   PROJECT: RE7Trainer
   CHANGELOG: CHANGELOG.md
   NEXUS_GAME: residentevil7
-  NEXUS_PAGE_ID: ''
-  NEXUS_MOD_ID: ''
-  NEXUS_FILE_ID: ''
+  NEXUS_PAGE_ID: '404'
+  NEXUS_MOD_ID: '13361643258260'
+  NEXUS_FILE_ID: '8770479'
 
 jobs:
   release:
@@ -118,7 +117,6 @@ jobs:
       # Public GraphQL, no key needed. "1.0" and "1.0.0" count as the same.
       - name: Decide Nexus upload
         id: nexus
-        if: env.NEXUS_PAGE_ID != '' && env.NEXUS_MOD_ID != '' && env.NEXUS_FILE_ID != ''
         shell: pwsh
         run: |
           $upload = '${{ github.event_name }}' -eq 'push' -or '${{ inputs.nexus }}' -eq 'true'
