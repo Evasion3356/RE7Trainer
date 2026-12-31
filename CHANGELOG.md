@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-31
 
 - Skip the current cutscene, on the World page. Movies end at once, other scenes run very fast and silent behind a black screen.
 - Open the tape recorder (save menu) anywhere, on the World page, in the main story, Not a Hero and End of Zoe.
