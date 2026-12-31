@@ -78,7 +78,7 @@ The public name, on Nexus and in the README, is "Resident Evil 7 Trainer ESP and
 menu keep the short name RE7Trainer / RE7 Trainer. The pipeline is the one of RE8Trainer.
 
 1. Put the version and date in `CHANGELOG.md` (`## X.Y.Z — YYYY-MM-DD`, newest first). Keep `nexus_description.bbcode`
-   (the Nexus page text) in step with the README. It is pasted in by hand.
+   (the Nexus page text) in step with the README. The workflow puts it on the page; between releases, run `python tools/nexus_description.py`.
 2. Run the tests with `--sdk` and `--exe`; GitHub can only run the mock ones.
 3. Commit, then push a tag named exactly the version (`git tag X.Y.Z && git push origin X.Y.Z`).
 4. `.github/workflows/release.yml` runs the tests, publishes a GitHub release with `RE7Trainer-X.Y.Z.zip` and the
