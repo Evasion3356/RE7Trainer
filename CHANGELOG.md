@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Crosshair, on the Combat page: use one of the game's 7 crosshairs for every gun, always show its aiming or not aiming look, keep it at a fixed size, stretch it, or give it any color. Also a rave mode.
+- Custom crosshair: drawn by the trainer, with its own line width and height, thickness, gap, dot, circle and outline.
 - Silent aim, a switch under Aimbot: your view stays free, and shots go to the enemy nearest to the crosshair. Aim at something else that can be shot, such as a gas cylinder or a crate, and the shot goes there. With the triggerbot on too, it fires as soon as a visible enemy is in the area.
 
 ## 1.0.0 — 2026-12-31

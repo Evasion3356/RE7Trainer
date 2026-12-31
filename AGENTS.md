@@ -61,6 +61,11 @@ database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot ma
 - Shots: `PlayerGun.shoot` takes `PlayerCamera.get_shootRay` (starts at the camera) to `WeaponGun.shoot`, or for blasters (bullet types 11 to 14)
   to `PlayerGunAfterJointFixed`, which starts it near the muzzle. Both end in `fireBullet(ray, isAim)`, which adds the spread.
   Silent aim gives that a changed copy of the ray. What reacts to being shot has an `app.Collision.HitController`.
+- Crosshair: `ReticleGUI.findWeaponTypeData` picks one of `_WeaponTypeDatas` by the gun's `WeaponTypeDef`; `notifyHold`, `notifyCasualHold`
+  and `notifyFiring` play its looks. To set up an open one again, call `setWeaponItemID` and then the look. Do not clear `WeaponID`
+  in `PlayerReticleController` as in RE8: `openReticle` returns nil for an open one, and the controller then loses it.
+  The option's color is an animation, `applyReticleColor`; the trainer sets white and multiplies with `ColorScale`.
+- The script is close to Lua's limit of 200 locals. Put new things in tables, such as `crosshair` and `silent`.
 - Camera: `lateUpdate` adds `AdditionalHorizontal/VerticalRotation` (degrees) to the view and clears them. Negative is up.
 
 ## Releasing

@@ -48,6 +48,7 @@ end
 local function array(t) return { get_elements = function() return t end } end
 local function v3(x, y, z) return { x = x, y = y, z = z } end
 Vector3f = { new = v3 }
+Vector4f = { new = function(x, y, z, w) return { x = x, y = y, z = z, w = w } end }
 Vector2f = { new = function(x, y) return { x = x, y = y } end }
 
 ---------------------------------------------------------------- the game
@@ -121,7 +122,7 @@ transform.m.get_Root = transform
 local mover = obj("mover", {}, { ["warp(via.vec3, via.Quaternion)"] = function(p, r) POS, WARPROT = p, r end })
 local PLAYING, VALID = false, true
 local player_go = obj("go", {}, { get_Valid = function() return VALID end, get_Transform = transform,
-    get_Components = function() assert(VALID, "destroyed object") return array { status } end,
+    get_Components = function() assert(VALID, "destroyed object") return array { status, RETICLE } end,
     ["getComponent(System.Type)"] = function(t) return t == "app.MovementController" and mover or nil end })
 
 local manager = obj("game", { IsMegusuriOn = false, MegusuriTime = 5.0, MegusuriRangeSq = 100.0, GameDifficulty = 1,
@@ -136,6 +137,7 @@ local S = {
     ["app.ObjectManager"] = obj("om", {}, { ["getPlayer()"] = function() return PLAYING and player_go or nil end }),
     ["app.MenuManager"] = obj("menus", {}, {
         isOpenInventoryMenu = function() return BAGOPEN == true end, isOpenItemBoxMenu = false,
+        isOpenPauseMenu = function() return PAUSED == true end,
         isCanOpenInventoryScreen = function() return CANOPEN == true end,
         openItemBoxMenu = function(mode, fade) BOXES = mode .. " " .. fade return obj("handle") end,
     }),
@@ -261,6 +263,7 @@ imgui = {
     slider_float = function(l, v) assert(math.type(v) == "float", l) return changed(SLIDE, l, v) end,
     slider_int = function(l, v) assert(math.type(v) == "integer", l) labels[l] = true return changed(SLIDE, l, v) end,
     combo = function(l, v, t) assert(t[v], l .. " index") labels[l] = t return changed(PICK, l, v) end,
+    color_edit3 = function(l, v) return changed(PICK, l, v) end,
     is_item_hovered = function() return HOVER end, set_tooltip = function(s) assert(type(s) == "string") TIPS[s] = true end,
     open_popup = function(id) POPUP = id end, begin_popup = function(id) if id == POPUP then depth = depth + 1 return true end return false end,
     end_popup = function() depth = depth - 1 end, close_current_popup = function() POPUP = nil end,
@@ -527,6 +530,59 @@ rays.DamageCheckDefault, rays.EffectCheckBullet = {}, { collider } AIMING = fals
 AIMING = true set("Silent aim", false) tick() eq(fires(), false, "without silent aim: only under the crosshair") set("Triggerbot", false)
 set("Only visible", true) rays.DamageCheckDefault = { collider } clean("silent aim: no errors")
 HERE = false tick() tick() eq(drawn("outline_rect"), 0, "gone enemy dropped") clean("enemies: no errors")
+
+---------------------------------------------------------------- crosshair
+do
+    local played, looks, color = {}, nil, 2
+    local panel = obj("panel", {}, { set_Scale = function(v) looks = v end, set_ColorScale = function(v) color = v end })
+    local kinds = {}
+    for i = 0, 6 do kinds[i + 1] = obj("kind", { WeaponType = i }) end
+    local OPEN = true
+    local gui = obj("reticle", { _WeaponTypeDatas = list(kinds), _ItemDataID = "Handgun_M19", _ActiveWeaponTypeData = kinds[1],
+        TypeElement = obj("cache", {}, { get_Element = panel }), ReticleColor = 2, ReticleDisplay = 1 },
+        { get_Valid = true, get_IsOpen = function() return OPEN end, isShow = true })
+    local FIND, G = "app.ReticleGUI.findWeaponTypeData", "app.ReticleGUI."
+    local function find(native) return ptr[to_int(fire(FIND, { 0, gui }, function() return native.addr end))] end
+    for _, n in ipairs { "notifyHold", "notifyCasualHold", "notifyFiring" } do
+        gui.m[n] = function() fire(G .. n, { 0, gui }, function() played[#played + 1] = n return 0 end) end
+    end
+    gui.m.notifyNoHold = function() played[#played + 1] = "notifyNoHold" end
+    gui.m.setWeaponItemID = function(id) assert(id.m.ToString == "Handgun_M19") gui.f._ActiveWeaponTypeData = find(kinds[1]) end
+    gui.m.applyReticleColor = function(v) fire(G .. "applyReticleColor", { 0, gui, v }, function(a) gui.f.ReticleColor = a[3] return 0 end) end
+    local controller = obj("prc", { ReticleGUI = gui, ReticleState = 3 }, {}, { ["app.PlayerReticleController"] = true })
+    local function plays(n) played = {} gui:call(n) return table.concat(played, ",") end
+    local function pick(i) PICK = { ["##Crosshair"] = i } ui() PICK = {} played = {} tick() end
+    RETICLE = controller for _ = 1, 3 do tick() end
+    eq(find(kinds[3]), kinds[3], "crosshair unchanged by default") eq(looks, nil, "not styled by default") eq(#played, 0, "not set up again")
+    pick(4) eq(gui.f._ActiveWeaponTypeData, kinds[3], "shotgun crosshair at once") eq(played[1], "notifyHold", "with its state")
+    eq(find(kinds[6]), kinds[3], "for every gun") eq(fire(FIND, { 0, gui }, gives(0)), 0, "items without a crosshair keep none")
+    pick(1) eq(gui.f._ActiveWeaponTypeData, kinds[1], "default is back")
+    eq(plays("notifyFiring"), "notifyFiring", "firing look as usual")
+    click("Always not aiming##crosshair_look") eq(played[#played], "notifyCasualHold", "look applied at once")
+    eq(plays("notifyHold"), "notifyCasualHold", "never the aiming look") eq(plays("notifyFiring"), "notifyCasualHold", "no kick")
+    click("Always aiming##crosshair_look") eq(plays("notifyCasualHold"), "notifyHold", "always the aiming look")
+    click("Game default##crosshair_look") eq(plays("notifyCasualHold"), "notifyCasualHold", "looks back to default")
+    slide("crosshair_width", 2.0) eq(looks.x, 2.0, "stretched") eq(looks.y, 1.0, "in width only") slide("crosshair_width", 1.0) eq(looks.x, 1.0, "and back")
+    set("Fixed size", true) tick() eq(plays("notifyCasualHold"), "notifyHold", "fixed size: one look") eq(plays("notifyFiring"), "notifyHold", "fixed size: no kick")
+    eq(looks.x, 1.0, "size 0: as when aiming") slide("crosshair_size", 0.5) eq(looks.x, 1.5, "larger") eq(looks.y, 1.5, "both ways")
+    set("Fixed size", false) tick() eq(looks.x, 1.0, "size back") eq(plays("notifyFiring"), "notifyFiring", "kick back")
+    set("Custom color", true) tick() eq(gui.f.ReticleColor, 0, "white below our color") eq(color.y, 1.0, "colored") eq(color.x, 0.0, "cyan")
+    PICK = { ["##crosshair_color"] = v3(0.5, 0.25, 0.75) } ui() PICK = {} tick() eq(color.z, 0.75, "picked color") eq(saved.crosshair_r, 0.5, "color saved")
+    gui:call("applyReticleColor", 3) eq(gui.f.ReticleColor, 0, "white after a change in the options")
+    set("Custom color", false) tick() eq(gui.f.ReticleColor, 3, "the option's color is back") eq(color.x, 1.0, "no longer colored")
+    DRAW = true
+    local function shown() DRAW = false tick() local n = drawn("filled_rect") DRAW = true return n end
+    eq(shown(), 0, "nothing drawn for the game's own") pick(9) eq(shown(), 8, "custom: four lines with outlines") eq(color.w, 0.0, "the game's hidden")
+    eq(find(kinds[3]), kinds[3], "custom: type untouched")
+    controller.f.ReticleState = 1 eq(shown(), 0, "not with the gun down") gui.f.ReticleDisplay = 0 eq(shown(), 8, "unless the game's option says so")
+    controller.f.ReticleState = 0 eq(shown(), 0, "hidden state") controller.f.ReticleState = 3
+    PAUSED = true eq(shown(), 0, "not in the pause menu") PAUSED = nil OPEN = false eq(shown(), 0, "not when closed") OPEN = true
+    EVENT = true eq(shown(), 0, "not in events") EVENT = false set("No top line", true) eq(shown(), 6, "three lines") set("No top line", false)
+    slide("crosshair_dot", 4.0) shown() eq((drawn("filled_circle")), 2, "dot") slide("crosshair_dot", 0.0)
+    set("Rave mode", true) eq(shown(), 8, "rave") set("Rave mode", false)
+    cbs.on_script_reset() eq(color.w, 1.0, "reset: shown again") eq(gui.f.ReticleColor, 3, "reset: color")
+    pick(1) controller.f.ReticleGUI = NIL tick() RETICLE = nil clean("crosshair: no errors")
+end
 
 ---------------------------------------------------------------- DLC
 local CS = "app.CardGameMaster.calcSum"

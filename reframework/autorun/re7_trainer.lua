@@ -35,6 +35,28 @@ local cfg = {
     no_spread = false,
     reload_speed = 1.0,
     aim_assist = false,
+    crosshair = 1,         -- index into crosshair.labels
+    crosshair_look = 1,    -- index into crosshair.looks
+    crosshair_fixed = false, -- always crosshair_size wide
+    crosshair_size = 0.0,  -- 0: as when aiming, 1: twice that
+    crosshair_width = 1.0, -- stretch the game's crosshairs
+    crosshair_height = 1.0,
+    -- The custom crosshair, in pixels on a screen 1080 high.
+    crosshair_length_x = 12.0,
+    crosshair_length_y = 12.0,
+    crosshair_thickness = 2.0,
+    crosshair_gap = 6.0,
+    crosshair_dot = 0.0,
+    crosshair_circle = 0.0, -- radius
+    crosshair_outline = 1.0,
+    crosshair_spread = 14.0, -- added to the gap when not aiming
+    crosshair_kick = 8.0,    -- and for a moment after a shot
+    crosshair_no_top = false,
+    crosshair_color = false, -- use the three below, 0 to 1
+    crosshair_r = 0.0,
+    crosshair_g = 1.0,
+    crosshair_b = 1.0,
+    crosshair_rave = false, -- a random color each frame
     one_hit_kill = false,
     damage_dealt = 1.0,
     ai_off = false,
@@ -490,7 +512,7 @@ local function player_gun(args)
 end
 local function store_player_gun(args) thread.get_hook_storage().mine = player_gun(args) ~= nil end
 
-local redirect_shot -- silent aim, set further down
+local silent = {} -- silent aim, see further down
 
 for _, class in ipairs({ "app.WeaponGun", "app.CH8WeaponGun" }) do
     hook(class, "get_isLoadNumInfinity", store_player_gun, function(ret)
@@ -509,7 +531,7 @@ for _, class in ipairs({ "app.WeaponGun", "app.CH8WeaponGun" }) do
     end
     -- The spread is swapped for the length of the shot.
     hook(class, "fireBullet(via.Ray, System.Boolean)", function(args)
-        redirect_shot(args)
+        silent.redirect(args)
         local gun = cfg.no_spread and player_gun(args)
         local param = gun and (try_call(gun, "get_weaponGunParameter") or gun:get_field("WeaponGunParameter"))
         if not param then return end
@@ -545,6 +567,142 @@ for _, class in ipairs({ "app.PlayerStatus", "app.CH8PlayerStatus" }) do
         if cfg.reload_speed == 1.0 then return ret end
         return sdk.float_to_ptr(math.max(sdk.to_float(ret), cfg.reload_speed))
     end)
+end
+
+-- The game has a crosshair per kind of gun (app.ReticleGUI.WeaponTypeDef) and finds the one for the
+-- gun in hand in a list. The gauntlets of End of Zoe have their own, made in CH9ReticleGUI, which
+-- are not replaced.
+local crosshair = {
+    applied = "1 1 false", -- the settings the crosshair was last set up with
+    labels = { "Game default", "Handgun", "Machine gun", "Shotgun", "Remote bomb", "Burner", "Magnum",
+        "Grenade launcher", "Custom" }, -- types 0 to 6 after the first
+    looks = { "Game default", "Always aiming", "Always not aiming" },
+    states = { false, "notifyHold", "notifyCasualHold" }, -- what plays each look
+    steady = "notifyHold", -- the look on screen
+}
+
+function crosshair.is_custom() return cfg.crosshair == #crosshair.labels end
+function crosshair.is_fixed() return cfg.crosshair_fixed and not crosshair.is_custom() end
+function crosshair.colored() return not crosshair.off and (cfg.crosshair_color or cfg.crosshair_rave) end
+
+hook("app.ReticleGUI", "findWeaponTypeData", function(args)
+    thread.get_hook_storage().gui = this_of(args)
+end, function(ret)
+    local wanted, found = cfg.crosshair - 2, nil
+    local gui = thread.get_hook_storage().gui
+    -- Nothing found: this item has no crosshair.
+    if not gui or wanted < 0 or crosshair.is_custom() or sdk.to_int64(ret) == 0 then return ret end
+    guarded("crosshair type", function()
+        each(gui:get_field("_WeaponTypeDatas"), function(data)
+            if data:get_field("WeaponType") == wanted then found = data end
+        end)
+    end)
+    return found and sdk.to_ptr(found:get_address()) or ret
+end)
+
+-- The crosshair does not follow the real spread: it plays an animation per state. A fixed look
+-- also leaves out the kick when firing. A fixed size is one look, the aiming one if none is picked. notifyNoHold, the gun being down, is the game's own option.
+function crosshair.state(name)
+    if name == "notifyFiring" then crosshair.fired = os.clock() end
+    local look = crosshair.states[cfg.crosshair_look] or (crosshair.is_fixed() and "notifyHold")
+    if name ~= "notifyFiring" then crosshair.steady = look or name end
+    return look or name
+end
+
+for _, name in ipairs({ "notifyHold", "notifyCasualHold", "notifyFiring" }) do
+    hook("app.ReticleGUI", name, function(args)
+        local state = crosshair.state(name)
+        if state == name then return end
+        this_of(args):call(state)
+        return SKIP
+    end, pass)
+end
+
+-- The color from the game's options is an animation. Ours is multiplied with it, so it needs white.
+hook("app.ReticleGUI", "applyReticleColor", function(args)
+    if crosshair.applying then return end
+    crosshair.game_color = sdk.to_int64(args[3]) & 0xFFFFFFFF
+    if crosshair.colored() then args[3] = sdk.to_ptr(0) end -- app.OptionMenu.ReticleColor.White
+end, pass)
+
+function crosshair.apply_color(gui)
+    local now = gui:get_field("ReticleColor")
+    local wanted = crosshair.game_color or now
+    if crosshair.colored() then
+        if now ~= 0 then crosshair.game_color = now end
+        wanted = 0
+    end
+    if wanted == now then return end
+    crosshair.applying = true
+    local ok, err = pcall(gui.call, gui, "applyReticleColor", wanted)
+    crosshair.applying = false
+    if not ok then error(err, 0) end
+end
+
+-- The crosshair on screen, or nil, and the player's component that shows it.
+function crosshair.gui()
+    if not player then return nil end
+    local now = os.clock()
+    if not player.reticle and now >= (player.next_reticle or 0) then
+        player.next_reticle = now + 1.0
+        for _, c in ipairs(player.go:call("get_Components"):get_elements()) do
+            if is_a(c, "app.PlayerReticleController") then player.reticle = c end
+        end
+    end
+    local gui = player.reticle and player.reticle:get_field("ReticleGUI")
+    return gui and gui:call("get_Valid") and gui or nil, player.reticle
+end
+
+-- The panel around all types: the game's animations for aiming and firing are on those inside.
+function crosshair.style(gui, width, height, r, g, b, alpha)
+    local cache = gui:get_field("TypeElement")
+    local panel = cache and cache:call("get_Element")
+    if not panel then return end
+    panel:call("set_Scale", Vector3f.new(width, height, 1.0))
+    panel:call("set_ColorScale", Vector4f.new(r, g, b, alpha))
+end
+
+function crosshair.rgb()
+    if cfg.crosshair_rave then return math.random(), math.random(), math.random() end
+    if cfg.crosshair_color then return cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b end
+    return 1.0, 1.0, 1.0
+end
+
+function crosshair.update()
+    local c = crosshair
+    local settings = cfg.crosshair .. " " .. cfg.crosshair_look .. " " .. tostring(c.is_fixed())
+    -- Once on, keep going to set it back.
+    c.styled = c.styled or c.colored() or c.is_custom() or c.is_fixed()
+        or cfg.crosshair_width ~= 1.0 or cfg.crosshair_height ~= 1.0
+    if c.applied == settings and not c.styled then return end
+    local gui, controller = c.gui()
+    if not gui then return end -- the next one is set up with the new settings anyway
+    if c.applied ~= settings then
+        c.applied = settings
+        local id = text_of(gui:get_field("_ItemDataID"))
+        local state = controller:get_field("ReticleState") -- app.PlayerReticleController.ReticleDisplayState
+        if id and gui:get_field("_ActiveWeaponTypeData") then
+            gui:call("setWeaponItemID", sdk.create_managed_string(id))
+            local play = ({ "notifyNoHold", "notifyCasualHold", "notifyHold", "notifyHold" })[state]
+            if play then gui:call(play) end
+        end
+    end
+    if c.styled then
+        c.apply_color(gui)
+        local width, height = cfg.crosshair_width, cfg.crosshair_height
+        if c.is_custom() then width, height = 1.0, 1.0 end
+        local size = c.is_fixed() and 1.0 + math.max(0.0, math.min(1.0, cfg.crosshair_size)) or 1.0
+        local r, g, b = c.rgb()
+        c.style(gui, width * size, height * size, r, g, b, c.is_custom() and 0.0 or 1.0)
+    end
+end
+
+function crosshair.reset()
+    crosshair.off = true
+    local gui = crosshair.styled and crosshair.gui()
+    if not gui then return end
+    crosshair.apply_color(gui)
+    crosshair.style(gui, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
 end
 
 -- Key items leave the bag once the story is done with them. They cannot be thrown away, so
@@ -1447,7 +1605,7 @@ local targets = {}      -- living enemies: { key, go, transform, damage, name, h
 local aim_target = nil  -- the entry of targets the aimbot is following
 -- Where silent aim sends a shot fired now: { target, body }. False: nowhere, the crosshair is
 -- on an object the player may want to shoot. Nil: no target.
-local silent_aim = nil
+silent.aim = nil
 local last_aim = 0
 local esp_view = nil    -- snapshot for drawing: { fov, enemies }
 local frozen = {}       -- enemy GameObjects whose time was stopped
@@ -1639,7 +1797,7 @@ local function aim_at(t, from, forward, max_angle)
     return { yaw = yaw, pitch = pitch, off = off, body = at_body }
 end
 
-local function reacts_to_hits(go)
+function silent.reacts(go)
     for _, c in ipairs(go:call("get_Components"):get_elements()) do
         if is_a(c, "app.Collision.HitController") then return true end
     end
@@ -1648,11 +1806,11 @@ end
 
 -- Whether the crosshair is on something other than an enemy that can be shot, such as a gas
 -- cylinder, a bomb or a crate. Checked ten times a second, like the enemies.
-local on_object, next_object_check = false, 0
-local function object_under_crosshair(from, forward)
+silent.on_object, silent.next_check = false, 0
+function silent.object_under_crosshair(from, forward)
     local now = os.clock()
-    if now < next_object_check then return on_object end
-    next_object_check = now + 0.1
+    if now < silent.next_check then return silent.on_object end
+    silent.next_check = now + 0.1
     prepare_cast()
     local to = Vector3f.new(from.x + forward.x * 100.0, from.y + forward.y * 100.0, from.z + forward.z * 100.0)
     local point, object
@@ -1668,13 +1826,13 @@ local function object_under_crosshair(from, forward)
             end
         end
         local root_go = root and root:call("get_GameObject")
-        if not reacts_to_hits(hit) and not (root_go and root_go ~= hit and reacts_to_hits(root_go)) then return nil end
+        if not silent.reacts(hit) and not (root_go and root_go ~= hit and silent.reacts(root_go)) then return nil end
         point = cast_result:call("getContactPoint", i):get_field("Position")
         object = { go = hit, transform = root }
         return true
     end)
-    on_object = object ~= nil and can_see(from, point, object)
-    return on_object
+    silent.on_object = object ~= nil and can_see(from, point, object)
+    return silent.on_object
 end
 
 -- lateUpdate adds these two fields, in degrees, to the player's own camera input and
@@ -1685,7 +1843,7 @@ local function update_aimbot()
     local now = os.clock()
     local dt = math.min(now - last_aim, 0.1)
     last_aim = now
-    silent_aim = nil
+    silent.aim = nil
     local view_camera = cfg.aimbot and player and player.camera
     if not view_camera or (not cfg.aim_always and not view_camera:call("get_isGunAim"))
         or in_cutscene() then
@@ -1707,8 +1865,8 @@ local function update_aimbot()
     end
     if not aim then return end
     if cfg.aim_silent then
-        if object_under_crosshair(from, forward) then aim_target, silent_aim = nil, false return end
-        silent_aim = { target = aim_target, body = aim.body }
+        if silent.object_under_crosshair(from, forward) then aim_target, silent.aim = nil, false return end
+        silent.aim = { target = aim_target, body = aim.body }
         return
     end
     local share = cfg.aim_smooth <= 0 and 1.0 or 1.0 - math.exp(-dt * 30.0 / cfg.aim_smooth)
@@ -1737,12 +1895,12 @@ end
 
 -- Whether a shot fired now would hit an enemy. Silent aim may have a target behind a wall, when
 -- "Only visible" is off: that one is not worth the ammo.
-local function shot_would_hit()
-    if silent_aim == false then return false end
-    if silent_aim and is_alive(silent_aim.target) then
+function silent.would_hit()
+    if silent.aim == false then return false end
+    if silent.aim and is_alive(silent.aim.target) then
         local from = camera_pose()
-        local head, body = target_points(silent_aim.target)
-        if from and update_visible(silent_aim.target, from, silent_aim.body and body or head) then return true end
+        local head, body = target_points(silent.aim.target)
+        if from and update_visible(silent.aim.target, from, silent.aim.body and body or head) then return true end
     end
     return enemy_under_crosshair() ~= nil
 end
@@ -1758,7 +1916,7 @@ local function update_triggerbot()
     -- An empty gun would only click. Without a gun, the button would swing the knife.
     local gun = current_gun()
     if not gun or (gun:call("get_loadNum") < 1 and not gun:call("get_isLoadNumInfinity")) then return end
-    if not shot_would_hit() then return end
+    if not silent.would_hit() then return end
     local now = os.clock()
     if not old then
         trigger = { pressed = true, since = now }
@@ -1856,6 +2014,74 @@ local function draw_esp()
     end
 end
 
+-- Whether the game would show its own crosshair now.
+function crosshair.is_showing()
+    if not crosshair.is_custom() then return false end
+    local gui, controller = crosshair.gui()
+    if not gui or not gui:call("get_IsOpen") or not gui:call("isShow") then return false end
+    local state = controller:get_field("ReticleState")
+    -- 0: Hide. 1: NoHold, only shown with the game's option for it (ReticleDisplay.AlwaysDisplay).
+    if state == 0 or (state == 1 and gui:get_field("ReticleDisplay") ~= 0) then return false end
+    local menus = singleton("app.MenuManager")
+    if menus and (menus:call("isOpenInventoryMenu") or menus:call("isOpenItemBoxMenu") or menus:call("isOpenPauseMenu")) then
+        return false
+    end
+    crosshair.gun_down = state == 1
+    return not in_cutscene()
+end
+
+-- The gap follows aiming and firing like the game's crosshairs do.
+function crosshair.update_custom()
+    local c, now = crosshair, os.clock()
+    c.showing = false -- also when the next line fails
+    c.showing = c.is_showing()
+    local wide = cfg.crosshair_look == 3 or (cfg.crosshair_look == 1 and (c.gun_down or c.steady ~= "notifyHold"))
+    local wanted = wide and cfg.crosshair_spread or 0.0
+    c.spread = (c.spread or 0.0) + (wanted - (c.spread or 0.0)) * math.min(1.0, (now - (c.spread_time or 0)) * 15.0)
+    c.spread_time = now
+    c.kick = cfg.crosshair_kick * math.max(0.0, 1.0 - (now - (c.fired or -1.0)) / 0.15)
+end
+
+function crosshair.draw_custom()
+    local c, screen = crosshair, imgui.get_display_size()
+    local x, y, scale = screen.x * 0.5, screen.y * 0.5, screen.y / 1080.0
+    local r, g, b = 1.0, 1.0, 1.0
+    if cfg.crosshair_rave then r, g, b = math.random(), math.random(), math.random()
+    elseif cfg.crosshair_color then r, g, b = cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b end
+    local function byte(v) return math.floor(math.max(0.0, math.min(1.0, v)) * 255.0 + 0.5) end
+    local color = 0xFF000000 | byte(b) << 16 | byte(g) << 8 | byte(r)
+    local thick = math.max(1.0, cfg.crosshair_thickness * scale)
+    local gap = (cfg.crosshair_gap + (c.spread or 0.0) + (c.kick or 0.0)) * scale
+    local across, down = cfg.crosshair_length_x * scale, cfg.crosshair_length_y * scale
+    local lines = {}
+    if across > 0 then
+        lines[1] = { x - gap - across, y - thick * 0.5, across, thick }
+        lines[2] = { x + gap, y - thick * 0.5, across, thick }
+    end
+    if down > 0 then
+        lines[#lines + 1] = { x - thick * 0.5, y + gap, thick, down }
+        if not cfg.crosshair_no_top then lines[#lines + 1] = { x - thick * 0.5, y - gap - down, thick, down } end
+    end
+    local dot, circle = cfg.crosshair_dot * scale * 0.5, cfg.crosshair_circle * scale
+    -- The outline is the same shape, larger and black, below everything else.
+    local function shapes(edge, shade)
+        if circle > 0 then
+            -- There is no thickness for circles, so this is several, half a pixel apart.
+            for i = 0, math.ceil((thick + 2 * edge) * 2) do
+                local radius = circle + (c.spread or 0.0) * scale - thick * 0.5 - edge + i * 0.5
+                if radius > 0 then draw.outline_circle(x, y, radius, shade, 64) end
+            end
+        end
+        for _, l in ipairs(lines) do
+            draw.filled_rect(l[1] - edge, l[2] - edge, l[3] + 2 * edge, l[4] + 2 * edge, shade)
+        end
+        if dot > 0 then draw.filled_circle(x, y, dot + edge, shade, 32) end
+    end
+    local outline = cfg.crosshair_outline * scale
+    if outline > 0 then shapes(outline, 0xFF000000) end
+    shapes(0.0, color)
+end
+
 -- An error that is not a Lua error was raised inside the engine, which may be left in a bad
 -- state. Repeating it every frame can crash the game, so stop at the first one.
 local targeting_stopped, failures = false, {}
@@ -1868,19 +2094,19 @@ local function targeting(what, fn)
     log.error("[re7_trainer] " .. last_error)
     if failures[what] >= 10 or tostring(err):find("(...)", 1, true) then
         targeting_stopped, targets, aim_target, esp_view, trigger = true, {}, nil, nil, nil
-        silent_aim = nil
+        silent.aim = nil
         log.error("[re7_trainer] ESP, aimbot and triggerbot stopped")
     end
 end
 
 -- Silent aim: the shot keeps its start (the camera, or near the muzzle for blasters) and gets another
 -- direction. The game passes the ray by address, so it is given the address of a changed copy.
-function redirect_shot(args)
-    if not silent_aim then return end
+function silent.redirect(args)
+    if not silent.aim then return end
     targeting("silent aim", function()
-        if not player_gun(args) or not is_alive(silent_aim.target) then return end
-        local head, body = target_points(silent_aim.target)
-        local to = silent_aim.body and body or head
+        if not player_gun(args) or not is_alive(silent.aim.target) then return end
+        local head, body = target_points(silent.aim.target)
+        local to = silent.aim.body and body or head
         local ray = sdk.to_valuetype(args[3], "via.Ray") -- from at 0, dir at 0x10
         local x, y, z = to.x - ray:read_float(0), to.y - ray:read_float(4), to.z - ray:read_float(8)
         local length = math.sqrt(x * x + y * y + z * z)
@@ -1916,6 +2142,8 @@ re.on_pre_application_entry("UpdateBehavior", function()
     targeting("aimbot", update_aimbot)
     targeting("triggerbot", update_triggerbot)
     targeting("visibility", update_visibility)
+    guarded("crosshair", crosshair.update)
+    guarded("custom crosshair", crosshair.update_custom)
 
     if #jobs > 0 then
         local pending = jobs
@@ -1931,6 +2159,7 @@ re.on_script_reset(function()
     pcall(restore_highlight)
     pcall(restore_light)
     pcall(reset_guns)
+    pcall(crosshair.reset)
     for id in pairs(overrides) do release(id) end
     if vision_on then
         pcall(function() singleton("app.GameManager"):call("megusuriEndRequest", false) end)
@@ -2426,6 +2655,41 @@ local function page_combat()
         ui.toggle("Stronger aim assist", "aim_assist", "The game's own aim assist, over the whole screen. It may only work with a controller.")
         ui.multiplier("Reload speed", "reload_speed", 1.0, 35.0)
     end)
+    ui.card("Crosshair", function()
+        local changed, v = ui.combo("Crosshair", cfg.crosshair, crosshair.labels)
+        if changed then cfg.crosshair = v save_cfg() end
+        ui.choice("crosshair_look", crosshair.looks)
+        if crosshair.is_custom() then
+            ui.slider("Line width", "crosshair_length_x", 0.0, 100.0, "%.0f")
+            ui.slider("Line height", "crosshair_length_y", 0.0, 100.0, "%.0f")
+            ui.slider("Thickness", "crosshair_thickness", 1.0, 20.0, "%.1f")
+            ui.slider("Gap", "crosshair_gap", 0.0, 100.0, "%.0f")
+            ui.slider("Dot", "crosshair_dot", 0.0, 30.0, "%.1f")
+            ui.slider("Circle", "crosshair_circle", 0.0, 150.0, "%.0f")
+            ui.slider("Outline", "crosshair_outline", 0.0, 5.0, "%.1f")
+            ui.slider("Wider unaimed", "crosshair_spread", 0.0, 100.0, "%.0f")
+            ui.slider("Kick when firing", "crosshair_kick", 0.0, 50.0, "%.0f")
+            ui.toggle("No top line", "crosshair_no_top")
+            ui.note("Shown in the middle of the screen while this page is open. 0 leaves a part out.")
+        else
+            ui.toggle("Fixed size", "crosshair_fixed", "The crosshair stays this wide, also when moving or firing.")
+            if cfg.crosshair_fixed then ui.slider("Size", "crosshair_size", 0.0, 1.0, "%.2f") end
+            ui.multiplier("Width", "crosshair_width", 0.25, 4.0)
+            ui.multiplier("Height", "crosshair_height", 0.25, 4.0)
+            ui.note("The game's own crosshairs, by the gun they belong to. Pick Custom for thickness and more.")
+        end
+        ui.toggle("Custom color", "crosshair_color", "Replaces the crosshair color from the game's options.")
+        if cfg.crosshair_color then
+            ui.label("Color", ui.px(140))
+            imgui.set_next_item_width(ui.avail())
+            local picked, color = imgui.color_edit3("##crosshair_color", Vector3f.new(cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b))
+            if picked then
+                cfg.crosshair_r, cfg.crosshair_g, cfg.crosshair_b = color.x, color.y, color.z
+                save_cfg()
+            end
+        end
+        ui.toggle("Rave mode", "crosshair_rave", "A random color every frame. Warning: this flashes very fast.")
+    end)
     ui.card("Enemies", function()
         ui.toggle("One-hit kills", "one_hit_kill", "Bosses can get stuck when they skip a phase.")
         ui.multiplier("Damage dealt", "damage_dealt", 0.1, 100.0)
@@ -2685,7 +2949,8 @@ local PAGES = {
     { "Player", page_player, { "god_mode", "no_hits", "auto_guard", "damage_taken", "move_speed", "game_speed",
         "fast_accel", "fast_back", "no_forbid", "no_shake", "light" } },
     { "Combat", page_combat, { "infinite_clip", "no_clip_usage", "infinite_reserve", "infinite_items", "no_recoil",
-        "no_spread", "reload_speed", "aim_assist", "one_hit_kill", "damage_dealt", "ai_off" } },
+        "no_spread", "reload_speed", "aim_assist", "one_hit_kill", "damage_dealt", "ai_off", "crosshair",
+        "crosshair_look", "crosshair_fixed", "crosshair_color", "crosshair_rave" } },
     { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
     { "Teleport", page_teleport, {} },
     { "Items", page_items, {} },
@@ -2826,6 +3091,13 @@ re.on_frame(function()
             ui.scope(imgui.end_window, draw_window)
         end)
     end)
+end)
+
+re.on_frame(function()
+    local editing = cfg.show_window and reframework:is_drawing_ui() and ui.page == "Combat"
+    if crosshair.is_custom() and (crosshair.showing or editing) then
+        guarded("crosshair drawing", crosshair.draw_custom)
+    end
 end)
 
 re.on_draw_ui(function()
