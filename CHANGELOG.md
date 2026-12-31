@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-31
 
 - ESP: traps, in orange. Tripwires, trapped crates, gas traps, and the laser traps, turrets and mold traps of the DLCs.
 - Crosshair, on the Combat page: use one of the game's 7 crosshairs for every gun, always show its aiming or not aiming look, keep it at a fixed size, stretch it, or give it any color. Also a rave mode.
