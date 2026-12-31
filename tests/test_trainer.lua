@@ -316,7 +316,10 @@ local function hit(target, amount)
 end
 eq(hit(damage, 100.0), 400.0, "damage as usual")
 slide("damage_taken", 0.25) eq(hit(damage, 100.0), 375.0, "a quarter of the damage")
-set("God mode", true) eq(hit(damage, 5000.0), 1000.0, "god mode") set("God mode", false) slide("damage_taken", 1.0)
+local FOOD = "app.BedRoom.BedRoomManager.addDamageCount"
+local _, food_skipped = fire(FOOD, {}, gives(0)) eq(food_skipped, false, "food hurts")
+set("God mode", true) eq(hit(damage, 5000.0), 1000.0, "god mode") _, food_skipped = fire(FOOD, {}, gives(0)) eq(food_skipped, true, "food does not hurt in god mode")
+set("God mode", false) slide("damage_taken", 1.0)
 eq(hit(enemy_damage, 10.0), 90.0, "enemy damage as usual")
 slide("damage_dealt", 3.0) eq(hit(enemy_damage, 10.0), 60.0, "three times the damage")
 set("One-hit kills", true) eq(hit(enemy_damage, 1.0), 0.0, "one-hit kill") enemy_info.f.Health = 100.0
@@ -486,8 +489,11 @@ set("Deal new cards", true) tick() eq(master.f.IsCardExchangeRequested, true, "n
 local gimmick = obj("gimmick", {}, { set_isMotherCheckOK = function(v) NOTICED = v end })
 fire("app.BedRoom.BedRoomMonitoringGimick.checkGimickState", { 0, gimmick }) eq(NOTICED, nil, "she looks")
 set("Marguerite never notices", true) fire("app.BedRoom.BedRoomMonitoringGimick.checkGimickState", { 0, gimmick }) eq(NOTICED, true, "never notices")
-S["app.BedRoom.BedRoomManager"] = obj("bed", { MotherReturnTimer = obj("timer", {}, { set_isSet = NIL, forceOver = function() CAME = true end }) })
+S["app.BedRoom.BedRoomManager"] = obj("bed", { CurrentDamageCount = 2, MotherReturnTimer = obj("timer", {}, { set_isSet = NIL, forceOver = function() CAME = true end }) })
 click("Make her come now") eq(CAME, true, "she comes")
+local bed = S["app.BedRoom.BedRoomManager"]
+tick() eq(bed.f.CurrentDamageCount, 2, "meals count") set("God mode", true) tick() eq(bed.f.CurrentDamageCount, 0, "meals forgotten in god mode")
+set("God mode", false) clean("meals: no errors")
 local AJ, SJ, SCRAP = "app.PlayerJunkPartsManager.addJunkParts", "app.PlayerJunkPartsManager.subJunkParts", 0
 local function add(a) SCRAP = SCRAP + a[3] end
 S["app.PlayerJunkPartsManager"] = obj("junk", {}, { get_CurrentJunkPartsCount = function() return SCRAP end,

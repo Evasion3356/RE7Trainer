@@ -43,6 +43,8 @@ database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot ma
   at most per entry and passes over weapons and key items (max stack 1) already owned, item box included.
   Two of one weapon break moving between inventory and item box, so the trainer never makes a second: it moves the boxed one.
 - Item box: `MenuManager.openItemBoxMenu(0, 1.0)`, as `app.fsm.OpenMenuItemBox.start`. Guarded by `isCanOpenInventoryScreen`.
+- Bedroom food: `BedRoomManager.addDamageCount` lowers the health and counts meals. The death scene starts from
+  `CurrentDamageCount >= MaxDamageCount - 1` *before* the last meal, inlined in `BedRoomPlayerDeadBefore`.
 - Enemy names: from what the em#### classes do. Not yet compared with the game.
 - Item vision ("Megusuri"): `MegusuriTime` counts up to `MegusuriMaxTime`.
 - Camera: `lateUpdate` adds `AdditionalHorizontal/VerticalRotation` (degrees) to the view and clears them. Negative is up.

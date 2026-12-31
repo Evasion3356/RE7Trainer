@@ -655,6 +655,12 @@ end, function(ret)
     return ret
 end)
 
+-- Marguerite's food is no hit: this lowers the health itself, and counts up to a scripted death
+-- (see update_dlc).
+hook("app.BedRoom.BedRoomManager", "addDamageCount", function()
+    if cfg.god_mode then return SKIP end
+end, pass)
+
 hook("app.BedRoom.BedRoomMonitoringGimick", "checkGimickState", function(args)
     thread.get_hook_storage().gimmick = cfg.bedroom_unnoticed and this_of(args) or nil
 end, function(ret)
@@ -853,6 +859,11 @@ local function update_highlight()
 end
 
 local function update_dlc()
+    -- The death scene is chosen before the last meal, from the count so far. The checks are
+    -- inlined, so there is nothing to hook.
+    local bedroom = cfg.god_mode and singleton("app.BedRoom.BedRoomManager")
+    if bedroom and bedroom:get_field("CurrentDamageCount") > 0 then bedroom:set_field("CurrentDamageCount", 0) end
+
     local cards = cfg.card_exchange and singleton("app.CardGameManager")
     local master = cards and cards:get_field("NowMaster")
     if master then master:set_field("IsCardExchangeRequested", true) end
