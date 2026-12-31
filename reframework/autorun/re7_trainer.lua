@@ -1068,6 +1068,9 @@ hook("app.SatietyLevelControl", "addSatietyLevel", function(args)
 end, pass)
 
 ---------------------------------------------------------------- kept up every frame
+-- Skipping cutscenes and opening the save menu. fast: set while a scene is skipped, see story.skip.
+local story = { fast = nil, speed = 50.0 }
+
 local function current_scene()
     return sdk.find_type_definition("via.SceneManager"):get_method("get_CurrentScene"):call(nil)
 end
@@ -1083,11 +1086,12 @@ local function update_player()
             player.order:set_field("Is" .. what .. "Forbidden", false)
         end
     end
-    if cfg.game_speed ~= 1.0 or game_speed_applied then
+    local speed = story.fast and story.fast.running and story.speed or cfg.game_speed
+    if speed ~= 1.0 or game_speed_applied then
         local scene = current_scene()
         if scene then
-            scene:call("set_TimeScale", cfg.game_speed)
-            game_speed_applied = cfg.game_speed ~= 1.0
+            scene:call("set_TimeScale", speed)
+            game_speed_applied = speed ~= 1.0
         end
     end
 end
@@ -1495,6 +1499,27 @@ local function open_item_box()
     last_message = "Item box opened. Close this window to use it."
 end
 
+-- What the save points do: app.InteractSendFsm, CH8InteractSavePoint and CH9InteractSave.
+-- app.GameManager.ChapterNo -> method, its save mode, check. Other modes have no save points.
+story.saves = { [35] = { "CH8OpenSaveMenu", 2, "isCanOpenInventoryScreen" },
+    [37] = { "openCH9SaveMenu", 1, "isCanOpenInventoryScreenCH9" } }
+for _, chapter in ipairs({ 2, 4, 5, 6 }) do -- Chapter0, 1, 3 and 4
+    story.saves[chapter] = { "openSaveMenu", 2, "isCanOpenInventoryScreen" }
+end
+
+function story.open_save()
+    local menus, manager = singleton("app.MenuManager"), singleton("app.GameManager")
+    if not menus or not manager or not player then last_message = "Load a save first" return end
+    local how = story.saves[manager:call("get_CurrentChapter")]
+    if not how then last_message = "This part of the game has no save points" return end
+    if menus:call("isOpenSaveMenuGUI") or not menus:call(how[3]) then
+        last_message = "The save menu cannot open right now"
+        return
+    end
+    if not menus:call(how[1], how[2]) then last_message = "The save menu did not open" return end
+    last_message = "Save menu opened. Close this window to use it."
+end
+
 ---------------------------------------------------------------- snapshot for the UI
 local function refresh_view()
     local v = { items = {}, box = {} }
@@ -1792,6 +1817,109 @@ local function in_cutscene()
     -- app.PlayerCamera.CameraTypeEnum: FullAnimation, InterpRotation2FullAnim
     local kind = player.camera and player.camera:get_field("CameraType")
     return kind == 6 or kind == 7
+end
+
+-- Sets what app.VideoControl sets itself when the player confirms its skip prompt.
+function story.skip_movies()
+    local scene, skipped = current_scene(), false
+    local found = scene and scene:call("findComponents(System.Type)", sdk.typeof("app.VideoControl"))
+    for _, c in ipairs(found and found:get_elements() or {}) do
+        -- Without these it is a screen in the world. VideoType 1 is the title movie, state 2 is Playing.
+        local story_movie = c:get_field("IsFullControl") or c:get_field("IsCutinCancel") or c:get_field("IsOneButtonCancel")
+        if story_movie and c:get_field("VideoType") ~= 1 and c:call("getMovieState") == 2 then
+            c:set_field("IsMovieCancel", true)
+            skipped = true
+        end
+    end
+    return skipped
+end
+
+-- Sounds do not go by the time scale. The game object and all below it, for story.hush.
+function story.add_actor(go)
+    local actors = story.fast.actors
+    if not go or actors[go:get_address()] or not go:call("get_Valid") then return end
+    actors[go:get_address()] = go
+    local child, left = go:call("get_Transform"):call("get_Child"), 100
+    while child and left > 0 do
+        story.add_actor(child:call("get_GameObject"))
+        child, left = child:call("get_Next"), left - 1
+    end
+end
+
+-- Ends the subtitles with their voices, and the sounds of everything that takes part in the scene.
+-- WwiseManager.stopAll() without an object would end the music and the room's own sounds for good.
+function story.hush()
+    local messages, scene = singleton("app.MessageSystem"), current_scene()
+    if messages then messages:call("requestEndAllMessage") end
+    if player then story.add_actor(player.go) end
+    local running = scene and scene:call("findComponents(System.Type)", sdk.typeof("app.GameEventController"))
+    for _, c in ipairs(running and running:get_elements() or {}) do
+        local setting = c:call("get_eventSetting")
+        if setting then
+            story.add_actor(setting:call("get_GameObject"))
+            story.add_actor(setting:call("get_rootObject"))
+            each(setting:get_field("EventActions"), function(action)
+                story.add_actor(action:call("get_GameObject"))
+                story.add_actor(action:call("get_actionTargetObj"))
+            end)
+        end
+    end
+    local stop = sdk.find_type_definition("via.wwise.WwiseManager"):get_method("stopAll(via.GameObject, via.GameObject, "
+        .. "System.Single, via.wwise.EvaluatesEstimatedDurationType, System.Boolean, System.Single)")
+    for _, go in pairs(story.fast.actors) do
+        if go:call("get_Valid") then stop:call(nil, go, go, 0.0, 0, false, 0.0) end
+    end
+end
+
+function story.mute(on)
+    sdk.find_type_definition("via.wwise.WwiseManager"):get_method("set_MuteDialog"):call(nil, on)
+end
+
+function story.stop(message)
+    if not story.fast then return end
+    guarded("cutscene sound", story.hush)
+    story.fast = nil
+    guarded("cutscene sound", story.mute, false)
+    last_message = message
+end
+
+-- Scenes in the engine set flags, give items and start the next part from their animations. The game
+-- looks for those between the last frame and this one, so big steps find them and a cut would not.
+function story.skip()
+    if story.fast then story.stop("Stopped skipping") return end
+    local movie = story.skip_movies()
+    if player and in_cutscene() then
+        local now = os.clock()
+        story.fast = { started = now, seen = now, running = true, actors = {}, next_pulse = 0 }
+        guarded("cutscene sound", story.mute, true)
+        last_message = "Skipping the cutscene"
+    else
+        last_message = movie and "Movie skipped" or "No cutscene is playing"
+    end
+end
+
+function story.update()
+    local fast = story.fast
+    if not fast then return end
+    local now = os.clock()
+    -- Normal speed as soon as the player has control: enemies would be fast too.
+    fast.running = player ~= nil and in_cutscene()
+    if fast.running then fast.seen = now end
+    -- Scenes made of several events have short gaps. The limit is for one that waits for the player.
+    if now - fast.seen > 0.5 then story.stop("Cutscene skipped") return end
+    if now - fast.started > 20 then story.stop("Stopped skipping: the scene does not end") return end
+    if now >= fast.next_pulse then
+        fast.next_pulse = now + 0.1
+        story.skip_movies()
+        guarded("cutscene sound", story.hush)
+    end
+end
+
+function story.draw()
+    if not story.fast then return end
+    local screen = imgui.get_display_size()
+    draw.filled_rect(0, 0, screen.x, screen.y, 0xFF000000)
+    draw.text("Skipping...", screen.x * 0.5 - 40, screen.y * 0.5, 0xFFFFFFFF)
 end
 
 local function aim_at(t, from, forward, max_angle)
@@ -2247,12 +2375,14 @@ end
 -- Taken after the animations, so the boxes sit on this frame's pose.
 re.on_application_entry("BeginRendering", function() targeting("esp", update_esp) end)
 re.on_frame(function() targeting("esp drawing", draw_esp) end)
+re.on_frame(function() guarded("skip drawing", story.draw) end)
 re.on_application_entry("BeginRendering", function() guarded("traps", traps.update) end)
 re.on_frame(function() guarded("trap drawing", traps.draw) end)
 
 re.on_pre_application_entry("UpdateBehavior", function()
     update_held_arm()
     guarded("player", resolve_player)
+    guarded("skip cutscene", story.update)
     guarded("player options", update_player)
     guarded("flashlight", update_light)
     guarded("dlc", update_dlc)
@@ -2282,6 +2412,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
 end)
 
 re.on_script_reset(function()
+    pcall(story.stop)
     let_go()
     pcall(unfreeze_all)
     pcall(restore_highlight)
@@ -2960,6 +3091,15 @@ local function page_items()
 end
 
 local function page_world()
+    ui.card("Save the game", function()
+        ui.main_button("Open tape recorder (save)", story.open_save)
+        ui.note("Works where you could open the inventory, in the main story, Not a Hero and End of Zoe. "
+            .. "On Madhouse the game still takes a cassette tape.")
+    end)
+    ui.card("Cutscenes", function()
+        ui.main_button("Skip current cutscene", story.skip)
+        ui.note("The screen is black until the scene is over. Press it again to stop.")
+    end)
     ui.card("Finding things", function()
         ui.toggle("Item vision", "item_vision", "Shows items through walls, as if you just took psychostimulants.")
         ui.toggle("Highlight interactables", "highlight", "Their icons show from any distance.")

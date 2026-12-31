@@ -21,7 +21,7 @@ Closed the window? Open **Script Generated UI → RE7 Trainer** in REFramework a
 - **ESP and aimbot**: also traps in the ESP, silent aim (shots turn to the enemy, your view does not) and a triggerbot.
 - **Teleport**: save, load, undo, and 86 places.
 - **Items**: open the item box anywhere, add to the inventory or the item box, change stacks, inventory size.
-- **World**: item vision, highlighted interactables, full map, locked doors, difficulty, play time, restarts.
+- **World**: open the tape recorder (save menu) anywhere, skip the current cutscene, item vision, highlighted interactables, full map, locked doors, difficulty, play time, restarts.
 - **DLC**: 21, Bedroom, Nightmare, Not a Hero, End of Zoe, Jack's 55th Birthday.
 - **Hotkeys** and **Status**.
 
@@ -37,6 +37,7 @@ Settings are saved in `reframework/data/re7_trainer.json`.
 - One-hit kills can get bosses stuck when they skip a phase.
 - Opening locked doors, and adding key items, can break the story.
 - Making the inventory smaller can lose items.
+- Skipping runs a cutscene very fast behind a black screen, so the story still moves on. Some of its music may play on. Keep a save from before.
 - Only teleport to an area the game has loaded, or you fall through the floor. Undo teleport brings you back.
 - God mode does not stop scripted deaths, and unlimited items does not cover story keys unless you turn that on.
 - The aimbot and triggerbot work while you aim a gun, unless you change that in the menu.

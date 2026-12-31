@@ -44,6 +44,14 @@ tested against the mock engine and the game's own type data.
   at most per entry and passes over weapons and key items (max stack 1) already owned, item box included.
   Two of one weapon break moving between inventory and item box, so the trainer never makes a second: it moves the boxed one.
 - Item box: `MenuManager.openItemBoxMenu(0, 1.0)`, as `app.fsm.OpenMenuItemBox.start`. Guarded by `isCanOpenInventoryScreen`.
+- Save menu: `MenuManager.openSaveMenu(2)`, as `InteractSendFsm.saveExec`; `CH8OpenSaveMenu(2)` in Not a Hero, `openCH9SaveMenu(1)` in
+  End of Zoe. The menus pause the game themselves. `SaveDataManager.isHardModeSubTape` takes the Madhouse tape while saving, not the save point.
+  Not yet tried in play, nor where such a save puts you when loaded (`SaveDataManager.LastSavePoint`).
+- Cutscenes: `VideoControl.update` stops a playing movie once `IsMovieCancel` is set, which its skip prompt does. Scenes in the engine have no skip:
+  their animation tracks set flags and start events, so the trainer raises the scene's `TimeScale`. `SequenceController` reads the tracks with
+  `SequenceGetMode` 1: from the last frame to this one, so big steps should not miss them. The user confirmed skipping
+  at 50x behind a black screen, with the sound stopped, in play on 2026-12-31. Sounds ignore the time scale. `WwiseManager.stopAll` with an object stops only what plays on it, so
+  sounds and music of a scene that play on an object which takes no part in it go on.
 - End of Zoe: gauntlets are `CH9_WP000`, `CH9_WP001` and `CH9_WP006` (both hands). `CH9GauntletChargeGauge.ChargeLevel` decides the punch when it is let go.
   Its voice is a `MessageTrack` in the wind-up animation (`pl9000_Gauntlet*_Attack-*-Charge_Start`, in `re_dlc_stm_530611.pak`): "Charging" on frames 36
   (both hands: 43) to 181, then "Charge complete". `SequenceController.requestMessage` gets it every frame. Jumping to a frame inside a message starts it again.

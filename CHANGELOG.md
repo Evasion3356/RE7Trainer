@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Skip the current cutscene, on the World page. Movies end at once, other scenes run very fast and silent behind a black screen.
+- Open the tape recorder (save menu) anywhere, on the World page, in the main story, Not a Hero and End of Zoe.
+
 ## 1.1.1 — 2026-12-31
 
 - Fixed the error "is not a managed object", which could turn off the aimbot, triggerbot and ESP. It most likely came from an object being destroyed while in the line of fire.

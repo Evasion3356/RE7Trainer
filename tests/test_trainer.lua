@@ -134,6 +134,7 @@ local thing = obj("thing", { CameraInDistMaxSq = 2.0, FarIconDisp = icon })
 local THINGS = { thing }
 local scene = obj("scene", {}, { set_TimeScale = function(n) TS = n end })
 local TRAPS = {}
+HUSHED = {}
 scene.m["findComponents(System.Type)"] = function(t) SEARCHED = (SEARCHED or 0) + 1 return array(TRAPS[t] or {}) end
 local S = {
     ["app.ObjectManager"] = obj("om", {}, { ["getPlayer()"] = function() return PLAYING and player_go or nil end }),
@@ -141,6 +142,11 @@ local S = {
         isOpenInventoryMenu = function() return BAGOPEN == true end, isOpenItemBoxMenu = false,
         isOpenPauseMenu = function() return PAUSED == true end,
         isCanOpenInventoryScreen = function() return CANOPEN == true end,
+        isCanOpenInventoryScreenCH9 = function() return CANOPEN9 == true end,
+        isOpenSaveMenuGUI = function() return SAVEOPEN == true end,
+        openSaveMenu = function(mode) SAVES = "main " .. mode return obj("handle") end,
+        CH8OpenSaveMenu = function(mode) SAVES = "hero " .. mode return obj("handle") end,
+        openCH9SaveMenu = function(mode) SAVES = "zoe " .. mode return obj("handle") end,
         openItemBoxMenu = function(mode, fade) BOXES = mode .. " " .. fade return obj("handle") end,
     }),
     ["app.ItemManager"] = obj("im", { _ItemSettings = list { obj("settings", { _Settings = (function()
@@ -207,6 +213,8 @@ sdk = {
             get_method = function(_, m)
                 return { t = t, m = m, call = function(_, _, a)
                     if m == "get_CurrentScene" then return scene end
+                    if m == "set_MuteDialog" then MUTED = a return end
+                    if m:find("^stopAll") then HUSHED[a] = (HUSHED[a] or 0) + 1 return end
                     if m:find("^get%(") then return a end
                 end }
             end,
@@ -432,6 +440,45 @@ click("Add to inventory") eq(GIVEN, nil, "no room") clean("inventory: no errors"
 click("Open item box") eq(BOXES, nil, "box stays shut when the inventory would")
 CANOPEN = true click("Open item box") eq(BOXES, "0 1.0", "box opened") clean("item box: no errors")
 BOXES = nil tap(0x6F) tick() eq(BOXES, "0 1.0", "box opened by hotkey")
+local function save_in(chapter) SAVES = nil manager.m.get_CurrentChapter = chapter click("Open tape recorder (save)") return SAVES end
+eq(save_in(5), "main 2", "save menu in the story") eq(save_in(35), "hero 2", "in Not a Hero")
+eq(save_in(37), nil, "End of Zoe asks its own check") CANOPEN9 = true eq(save_in(37), "zoe 1", "in End of Zoe") CANOPEN9 = nil
+eq(save_in(31), nil, "not in 21") eq(save_in(20), nil, "nor in Jack's 55th Birthday") eq(save_in(7), nil, "nor in a tape")
+SAVEOPEN = true eq(save_in(5), nil, "not while it is open") SAVEOPEN = nil
+CANOPEN = nil eq(save_in(5), nil, "nor when the inventory cannot open") CANOPEN = true clean("save menu: no errors")
+
+local function movie(kind, full, state)
+    return obj("video", { IsFullControl = full, IsCutinCancel = false, IsOneButtonCancel = false, VideoType = kind, IsMovieCancel = false },
+        { getMovieState = state })
+end
+local film, tv, title, over = movie(0, true, 2), movie(0, false, 2), movie(1, true, 2), movie(0, true, 4)
+TRAPS["app.VideoControl"] = { film, tv, title, over } TS = nil click("Skip current cutscene")
+eq(film.f.IsMovieCancel, true, "movie skipped") eq(tv.f.IsMovieCancel, false, "not a screen in the world")
+eq(title.f.IsMovieCancel, false, "nor the title movie") eq(over.f.IsMovieCancel, false, "nor one that ended") eq(TS, nil, "time as usual")
+TRAPS["app.VideoControl"] = nil click("Skip current cutscene") tick() eq(TS, nil, "nothing to skip")
+draw = { filled_rect = function(_, _, w) COVER = w end, text = function() end }
+local function thing_below(name, valid, child)
+    local go = obj(name, {}, { get_Valid = valid })
+    local at = obj("transform", {}, { get_Child = child or NIL, get_Next = NIL, get_GameObject = go })
+    if not child then at.m.get_Child = function() end end
+    at.m.get_Next = function() end go.m.get_Transform = at
+    return go, at
+end
+local head, head_at = thing_below("head", true) local actor, gone = thing_below("actor", true, head_at), thing_below("gone", false)
+local stage = thing_below("stage", true)
+local setting = obj("setting", { EventActions = list { obj("action", {}, { get_GameObject = stage, get_actionTargetObj = actor }),
+    obj("action", {}, { get_GameObject = stage, get_actionTargetObj = gone }) } }, { get_GameObject = stage, get_rootObject = function() end })
+TRAPS["app.GameEventController"] = { obj("running", {}, { get_eventSetting = setting }) }
+S["app.MessageSystem"] = obj("messages", {}, { requestEndAllMessage = function() SILENT = (SILENT or 0) + 1 end })
+transform.m.get_Child = function() end
+EVENT = true click("Skip current cutscene") tick() eq(TS, 50.0, "scene skipped fast") eq(MUTED, true, "new voices muted") cbs.on_frame() eq(COVER, 1920, "screen covered") assert(SILENT > 0)
+assert(HUSHED[actor] and HUSHED[head] and HUSHED[stage] and HUSHED[player_go], "sounds of the scene stopped") eq(HUSHED[gone], nil, "destroyed object left alone")
+film.f.IsMovieCancel = false TRAPS["app.VideoControl"] = { film } tick() eq(film.f.IsMovieCancel, true, "movie inside the scene skipped")
+EVENT = false tick() tick() eq(TS, 1.0, "normal speed after the scene") eq(MUTED, false, "voices back") COVER = nil cbs.on_frame() eq(COVER, nil, "screen back") EVENT = true tick() eq(TS, 1.0, "the next scene plays")
+click("Skip current cutscene") tick() eq(TS, 50.0, "skipping") click("Skip current cutscene") tick() eq(TS, 1.0, "stopped by the same button")
+click("Skip current cutscene") for _ = 1, 70 do tick() end eq(TS, 1.0, "gives up on a scene that does not end")
+click("Skip current cutscene") tick() PLAYING = false tick() tick() eq(TS, 1.0, "stops when the player is gone") PLAYING = true
+EVENT = nil TRAPS["app.VideoControl"], TRAPS["app.GameEventController"], S["app.MessageSystem"] = nil, nil, nil tick() clean("skipping: no errors")
 S["app.CH8SettingSkill_Item"] = obj("skills", {}, {
     checkDLCItems = function() SKILLS = "check " end, openItemBox = function() SKILLS = SKILLS .. "open" end,
 })
