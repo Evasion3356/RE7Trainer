@@ -97,6 +97,7 @@ local cfg = {
         item_vision = 0x6B,    -- Numpad +
         freeze_enemies = 0x6D, -- Numpad -
         undo_pos = 0x6A,       -- Numpad *
+        open_box = 0x6F,       -- Numpad /
     },
 }
 
@@ -308,6 +309,7 @@ local function resolve_player()
                 equip = c:get_field("EquipManager"),
                 inventory = c:get_field("Inventory"),
                 hand_light = c:get_field("PlayerHandLight"),
+                motion = c:get_field("PlayerMotionController"),
             }
             return
         end
@@ -331,6 +333,40 @@ end
 
 local function add_max_health(amount)
     if player then player.damage:call("addMaxHealth", amount) end
+end
+
+-- Permanent upgrades, which the game saves as levels. The last entry of the table is the top
+-- level: past it the game keeps using that entry. The growth levels (PlayerGrowthManager) are
+-- another system, which these items do not touch.
+local UPGRADES = {
+    { name = "Steroids", owner = "damage", level = "StimulantLevel", set = "setStimulantLevel",
+        table = "PlayerMaxHealthTable", list = "MaxHealthList", effect = "max health %.0f" },
+    { name = "Stabilizer", owner = "motion", level = "DepressantLevel", set = "setDepressantLevel",
+        table = "PlayerReloadSpeedRateTable", list = "ReloadSpeedRateList", effect = "reload speed x%.2f" },
+}
+
+-- Returns level, top level, effect of the level; nil where the chapter has no such upgrade.
+local function read_upgrade(u)
+    local owner = player and player[u.owner]
+    local levels = owner and owner:get_field(u.table)
+    local list = levels and levels:get_field(u.list)
+    local top = list and list:call("get_Count") - 1 or 0
+    if top < 1 then return nil end
+    local level = owner:get_field(u.level)
+    return level, top, list:call("get_Item", math.max(0, math.min(level, top)))
+end
+
+-- change is a number of levels, or nil for the top level.
+local function change_upgrade(u, change)
+    local level, top = read_upgrade(u)
+    if not level then return end
+    local wanted = change and math.max(0, math.min(level + change, top)) or top
+    if change ~= -1 and wanted <= level then
+        last_message = u.name .. " is already at the top level"
+        return
+    end
+    player[u.owner]:call(u.set, wanted)
+    last_message = string.format("%s: level %d of %d", u.name, wanted, top)
 end
 
 local function move_to(position)
@@ -945,12 +981,35 @@ local function add_item(entry, count)
     end
 end
 
+-- What app.fsm.OpenMenuItemBox does at a real item box, and CH8OpenMenuItemBox in Not a Hero.
+local function open_item_box()
+    local menus = singleton("app.MenuManager")
+    if not menus or not player or not player.inventory then last_message = "Load a save first" return end
+    if not menus:call("isCanOpenInventoryScreen") then
+        last_message = "The item box cannot open right now"
+        return
+    end
+    local skills = singleton("app.CH8SettingSkill_Item")
+    if skills then skills:call("checkDLCItems") end
+    if not menus:call("openItemBoxMenu", 0, 1.0) then -- ItemBoxMode.Default, fade-in time
+        last_message = "The item box did not open"
+        return
+    end
+    if skills then skills:call("openItemBox") end
+    last_message = "Item box opened. Close this window to use it."
+end
+
 ---------------------------------------------------------------- snapshot for the UI
 local function refresh_view()
     local v = { items = {}, box = {} }
     if player then
         v.health, v.max_health = player.damage:call("get_health"), player.damage:call("get_maxHealth")
         v.position = player.go:call("get_Transform"):call("get_Position")
+        v.upgrades = {}
+        for i, u in ipairs(UPGRADES) do
+            local level, top, effect = read_upgrade(u)
+            v.upgrades[i] = level and string.format("Level %d of %d, " .. u.effect, level, top, effect)
+        end
         local gun = current_gun()
         if gun then
             v.loaded, v.capacity = gun:call("get_loadNum"), gun:call("get_maxLoadNum")
@@ -1470,6 +1529,7 @@ local ACTIONS = {
     { "save_pos",       "Save position", function() queue(save_position) end },
     { "load_pos",       "Load position", function() queue(load_position) end },
     { "undo_pos",       "Undo teleport", function() queue(undo_teleport) end },
+    { "open_box",       "Open item box", function() queue(open_item_box) end },
     { "item_vision",    "Item vision" },
     { "esp",            "ESP" },
     { "aimbot",         "Aimbot" },
@@ -1843,6 +1903,22 @@ local function page_player()
         ui.main_button("Heal", heal)
         ui.buttons({ { "+250 max health", function() add_max_health(250.0) end } })
     end)
+    ui.card("Permanent upgrades", function()
+        if not view.upgrades then ui.note("Load a save first.") return end
+        local any = false
+        for i, u in ipairs(UPGRADES) do
+            if view.upgrades[i] then
+                any = true
+                ui.label(u.name, ui.px(90))
+                ui.value(view.upgrades[i])
+                ui.buttons({ { "-1##" .. u.name, function() change_upgrade(u, -1) end },
+                    { "+1##" .. u.name, function() change_upgrade(u, 1) end },
+                    { "Max##" .. u.name, function() change_upgrade(u) end } })
+            end
+        end
+        ui.note(any and "Kept in your save, like the items themselves. Changing Steroids removes added max health."
+            or "None in this chapter.")
+    end)
     ui.card("Movement", function()
         ui.multiplier("Move speed", "move_speed", 0.5, 5.0)
         ui.multiplier("Game speed", "game_speed", 0.1, 3.0)
@@ -1976,6 +2052,10 @@ local function item_rows(title, rows, set)
 end
 
 local function page_items()
+    ui.card("Open the item box", function()
+        ui.main_button("Open item box", open_item_box)
+        ui.note("Works anywhere you could open the inventory.")
+    end)
     ui.card("Add to the item box", function()
         if not catalog then ui.note("Load a save first.") return end
         local labels, lists = {}, {}
@@ -2001,7 +2081,7 @@ local function page_items()
         local entry, count = lists[item_category][item_index], item_count
         ui.main_button("Add item", function() add_item(entry, count) end)
         ui.buttons({ { "Read the item list again", build_catalog, "For example after starting a DLC." } })
-        ui.note("Take the items out at any item box. Key items can confuse the story.")
+        ui.note("Take the items out of the item box. Key items can confuse the story.")
     end)
     item_rows("Inventory", view.items, function(row, n) row.obj:call("setStackNum", n) end)
     item_rows("Item box", view.box, function(row, n) row.obj:set_field("Num", n) end)

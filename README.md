@@ -12,16 +12,16 @@ A trainer for Resident Evil 7 biohazard (the DirectX 12 version), as a single sc
 
 ## Pages
 
-- **Player**: god mode, ignore hits, always guard, damage taken, heal, max health, move and game speed, camera shake, flashlight.
+- **Player**: god mode, ignore hits, always guard, damage taken, heal, max health, Steroids and Stabilizer levels, move and game speed, camera shake, flashlight.
 - **Combat**: ammo, unlimited items, recoil, spread, reload speed, aim assist, one-hit kills, damage dealt, enemy AI, the gun in hand.
 - **ESP and aimbot**: also a triggerbot.
 - **Teleport**: save, load, undo, and 86 places.
-- **Items**: add to the item box, change stacks, inventory size.
+- **Items**: open the item box anywhere, add to the item box, change stacks, inventory size.
 - **World**: item vision, highlighted interactables, full map, locked doors, difficulty, play time, restarts.
 - **DLC**: 21, Bedroom, Nightmare, Not a Hero, Jack's 55th Birthday.
 - **Hotkeys** and **Status**.
 
 Default hotkeys (numpad): 1 god mode, 2 no reload, 3 unlimited items, 4 one-hit kills, 5 enemy AI off, 6 heal,
-7 save position, 8 load position, 9 ESP, 0 aimbot, `.` triggerbot, `+` item vision, `-` freeze enemies, `*` undo teleport.
+7 save position, 8 load position, 9 ESP, 0 aimbot, `.` triggerbot, `+` item vision, `-` freeze enemies, `*` undo teleport, `/` open item box.
 
 Settings are saved in `reframework/data/re7_trainer.json`.

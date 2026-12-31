@@ -90,7 +90,11 @@ local box = obj("box", {}, { get_Items = list { boxed }, isCanAddItem = function
 local inventory = obj("inventory", {}, { get_ItemBoxData = box, get_ItemList = list { item, slot },
     get_ExtendLv = function() return SIZE end, setExtendLv = function(n) SIZE = n end })
 local EVENT = false
-local status = obj("status", { PlayerDamageController = damage, PlayerCamera = camera, PlayerMovement = movement, PlayerGun = obj("pg"),
+damage.f.StimulantLevel, damage.f.PlayerMaxHealthTable = 1, obj("mht", { MaxHealthList = list { 1000.0, 1200.0, 1500.0 } })
+damage.m.setStimulantLevel = function(n) damage.f.StimulantLevel = n end
+local motion = obj("motion", { DepressantLevel = 5, PlayerReloadSpeedRateTable = obj("rst", { ReloadSpeedRateList = list { 1.0, 1.5 } }) })
+motion.m.setDepressantLevel = function(n) motion.f.DepressantLevel = n end
+local status = obj("status", { PlayerDamageController = damage, PlayerCamera = camera, PlayerMovement = movement, PlayerMotionController = motion, PlayerGun = obj("pg"),
     PlayerOrder = order, EquipManager = obj("equip", {}, { get_equipWeaponRight = function() return HELD end }), Inventory = inventory,
     PlayerHandLight = obj("phl", { HandLightPowerController = obj("hlp", { _Light = lamp }) }) },
     { get_isEventActionActive = function() return EVENT end, get_isGameEventActive = false }, { ["app.PlayerStatus"] = true })
@@ -113,6 +117,10 @@ local THINGS = { thing }
 local scene = obj("scene", {}, { set_TimeScale = function(n) TS = n end })
 local S = {
     ["app.ObjectManager"] = obj("om", {}, { ["getPlayer()"] = function() return PLAYING and player_go or nil end }),
+    ["app.MenuManager"] = obj("menus", {}, {
+        isCanOpenInventoryScreen = function() return CANOPEN == true end,
+        openItemBoxMenu = function(mode, fade) BOXES = mode .. " " .. fade return obj("handle") end,
+    }),
     ["app.ItemManager"] = obj("im", { _ItemSettings = list { obj("settings", { _Settings = (function()
         local all = {}
         for id, data in pairs(DATA) do data.f.ItemDataID = id all[#all + 1] = data end
@@ -287,6 +295,10 @@ eq(enemy_info.f.Health, 1.0, "the game may still save the target") enemy_info.f.
 set_health(enemy_info, 40.0) eq(enemy_info.f.Health, 40.0, "health changes outside a hit untouched")
 set("One-hit kills", false) slide("damage_dealt", 1.0) enemy_info.f.Health = 100.0
 click("Heal") eq(info.f.Health, 1000.0, "heal") click("+250 max health") eq(MAXUP, 250.0, "max health")
+tick() ui() assert(labels["Level 1 of 2, max health 1200"], "steroids shown") assert(labels["Level 5 of 1, reload speed x1.50"], "past the top level")
+click("Max##Steroids") eq(damage.f.StimulantLevel, 2, "steroids maxed") click("+1##Steroids") eq(damage.f.StimulantLevel, 2, "stops at the top")
+click("-1##Steroids") eq(damage.f.StimulantLevel, 1, "one level back") click("Max##Stabilizer") eq(motion.f.DepressantLevel, 5, "never lowered by Max")
+damage.f.PlayerMaxHealthTable = NIL tick() ui() eq(labels["Max##Steroids"], nil, "hidden without a table") clean("upgrades: no errors")
 local E = "app.PlayerDamageController.get_isEnableDamage"
 eq(fire(E, { 0, damage }, gives(1)), 1, "hits count") set("Ignore hits", true) eq(fire(E, { 0, damage }, gives(1)), 0, "hits ignored")
 eq(fire(GUARD, {}, gives(0)), 0, "guard off") set("Always guard", true) eq(fire(GUARD, {}, gives(0)), 1, "guard on")
@@ -353,6 +365,13 @@ eq(#labels["##Area"], 8, "eight areas") click("Teleport") eq(math.type(POS.x), "
 tick() ui() eq(table.concat(labels["##Category"], "|"), "Ammo|Weapons|Materials|Key items", "categories")
 PICK = { ["##Category"] = 2 } ui() PICK = {} ui() eq(table.concat(labels["##Item"], "|"), "Knife|Knife [CKnife]", "same names told apart")
 click("Add item") eq(ADDED, "Knife 10 nil", "added to the box") ROOM, ADDED = false, nil click("Add item") eq(ADDED, nil, "full box")
+click("Open item box") eq(BOXES, nil, "box stays shut when the inventory would")
+CANOPEN = true click("Open item box") eq(BOXES, "0 1.0", "box opened") clean("item box: no errors")
+BOXES = nil tap(0x6F) tick() eq(BOXES, "0 1.0", "box opened by hotkey")
+S["app.CH8SettingSkill_Item"] = obj("skills", {}, {
+    checkDLCItems = function() SKILLS = "check " end, openItemBox = function() SKILLS = SKILLS .. "open" end,
+})
+click("Open item box") eq(SKILLS, "check open", "Not a Hero extras") S["app.CH8SettingSkill_Item"] = nil
 click("Fill##Inventory1") eq(COUNT, 30, "fill stack") click("+10##Item box1") eq(boxed.f.Num, 12, "box count") click("Size 3") eq(SIZE, 2, "size")
 
 ---------------------------------------------------------------- world
