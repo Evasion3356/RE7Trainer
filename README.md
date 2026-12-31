@@ -18,7 +18,7 @@ Closed the window? Open **Script Generated UI → RE7 Trainer** in REFramework a
 
 - **Player**: god mode, ignore hits, always guard, damage taken, heal, max health, Steroids and Stabilizer levels, move and game speed, camera shake, flashlight.
 - **Combat**: ammo, unlimited items, recoil, spread, reload speed, aim assist, one-hit kills, damage dealt, enemy AI, the gun in hand.
-- **ESP and aimbot**: also a triggerbot.
+- **ESP and aimbot**: also silent aim (shots turn to the enemy, your view does not) and a triggerbot.
 - **Teleport**: save, load, undo, and 86 places.
 - **Items**: open the item box anywhere, add to the inventory or the item box, change stacks, inventory size.
 - **World**: item vision, highlighted interactables, full map, locked doors, difficulty, play time, restarts.
@@ -40,6 +40,8 @@ Settings are saved in `reframework/data/re7_trainer.json`.
 - Only teleport to an area the game has loaded, or you fall through the floor. Undo teleport brings you back.
 - God mode does not stop scripted deaths, and unlimited items does not cover story keys unless you turn that on.
 - The aimbot and triggerbot work while you aim a gun, unless you change that in the menu.
+- With silent aim, a shot at a gas cylinder, bomb or crate goes where you aim. Walls still stop shots.
+- Silent aim and the triggerbot together fire as soon as you aim with a visible enemy in the area.
 
 ## Development
 

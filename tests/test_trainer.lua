@@ -164,6 +164,14 @@ sdk = {
     to_ptr = function(x) assert(math.type(x) == "integer", "to_ptr needs an integer") return x end,
     to_int64 = to_int, to_float = function(x) return x end,
     float_to_ptr = function(x) assert(math.type(x) == "float", "float_to_ptr needs a float") return x end,
+    to_valuetype = function(p, t)
+        assert(t == "via.Ray") local copy = {}
+        for k, v in pairs(ptr[p].floats) do copy[k] = v end
+        local ray = obj("ray", {}, {}) ray.floats = copy
+        function ray:read_float(at) return self.floats[at] end
+        function ray:address() return self.addr end
+        return ray
+    end,
     to_managed_object = function(a) return ptr[to_int(a)] end,
     create_managed_string = str,
     create_instance = function(t)
@@ -480,6 +488,44 @@ eq(fire(AR, {}, gives(0)), 0, "no trigger") set("Triggerbot", true) tick() eq(fi
 tick() eq(fire(AR, {}, gives(0)), 0, "lets go") LOADED = 0 tick() tick() eq(fire(AR, {}, gives(0)), 0, "empty gun") LOADED = 5
 rays.EffectCheckBullet = { obj("wall", {}, { get_GameObject = obj("wall go", {}, { get_Transform = obj("wt", {}, { get_Root = NIL }) }) }) }
 tick() tick() eq(fire(AR, {}, gives(0)), 0, "wall in between")
+rays.EffectCheckBullet = { collider } set("Triggerbot", false)
+local function shoot(who) -- fires from the camera, straight ahead; returns the height the shot turns to
+    local ray = obj("ray") ray.floats = { [0] = 0.0, [4] = 1.0, [8] = 0.0, [0x10] = 0.0, [0x14] = 0.0, [0x18] = -1.0 }
+    local up
+    fire("app.WeaponGun.fireBullet(via.Ray, System.Boolean)", { 0, who, ray.addr, 1 }, function(args)
+        up = ptr[args[3]].floats[0x14] / -ptr[args[3]].floats[0x18] return 0
+    end)
+    eq(ray.floats[0x14], 0.0, "the game's own ray untouched")
+    return math.floor(up * 5 * 100 + 0.5) / 100
+end
+tick() tick() eq(shoot(gun), 0.0, "aimbot leaves the shot alone")
+set("Silent aim", true) camera.f.AdditionalVerticalRotation = 0.0 tick() tick()
+eq(camera.f.AdditionalVerticalRotation, 0.0, "silent: view stays") eq(shoot(gun), 0.8, "silent: shot goes to the head")
+eq(shoot(enemy_gun), 0.0, "silent: enemy guns untouched")
+local cylinder = obj("cylinder", {}, { get_Components = array { obj("hits", {}, {}, { ["app.Collision.HitController"] = true }) } })
+local stand = obj("ct", {}, { get_GameObject = cylinder }) stand.m.get_Root = stand cylinder.m.get_Transform = stand
+local cylinder_hit = obj("collider", {}, { get_GameObject = cylinder })
+-- The bullet filter meets the cylinder too, so the enemy only counts without the visibility check.
+set("Only visible", false) rays.DamageCheckDefault, rays.EffectCheckBullet = { cylinder_hit, collider }, { cylinder_hit }
+tick() tick() eq(shoot(gun), 0.0, "silent: cylinder under the crosshair")
+rays.DamageCheckDefault = { collider, cylinder_hit } tick() tick() eq(shoot(gun), 0.8, "silent: enemy in front of it")
+cylinder.m.get_Components = array {} rays.DamageCheckDefault = { cylinder_hit } tick() tick() eq(shoot(gun), 0.8, "silent: plain scenery ignored")
+AIMING = false tick() eq(shoot(gun), 0.0, "silent: only while aiming") AIMING = true tick()
+enemy_info.f.Health = 0.0 eq(shoot(gun), 0.0, "silent: not at the dead") enemy_info.f.Health = 100.0
+-- Triggerbot with silent aim. The trigger is let go every other frame, so look at two.
+local function fires()
+    local n = 0
+    for _ = 1, 2 do tick() n = n + fire(AR, {}, gives(0)) end
+    return n > 0
+end
+set("Triggerbot", true) rays.DamageCheckDefault, rays.EffectCheckBullet = {}, { collider } tick() tick()
+eq(fires(), true, "silent trigger: enemy off the crosshair")
+rays.EffectCheckBullet = { cylinder_hit } tick() tick() eq(fires(), false, "silent trigger: not at walls")
+cylinder.m.get_Components = array { obj("hits", {}, {}, { ["app.Collision.HitController"] = true }) }
+rays.DamageCheckDefault = { cylinder_hit } tick() tick() eq(fires(), false, "silent trigger: not at objects")
+rays.DamageCheckDefault, rays.EffectCheckBullet = {}, { collider } AIMING = false tick() eq(fires(), false, "silent trigger: only while aiming")
+AIMING = true set("Silent aim", false) tick() eq(fires(), false, "without silent aim: only under the crosshair") set("Triggerbot", false)
+set("Only visible", true) rays.DamageCheckDefault = { collider } clean("silent aim: no errors")
 HERE = false tick() tick() eq(drawn("outline_rect"), 0, "gone enemy dropped") clean("enemies: no errors")
 
 ---------------------------------------------------------------- DLC

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Silent aim, a switch under Aimbot: your view stays free, and shots go to the enemy nearest to the crosshair. Aim at something else that can be shot, such as a gas cylinder or a crate, and the shot goes there. With the triggerbot on too, it fires as soon as a visible enemy is in the area.
+
 ## 1.0.0 — 2026-12-31
 
 First version. Requires [REFramework](https://github.com/praydog/REFramework), which is not included.

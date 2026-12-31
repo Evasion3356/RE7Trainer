@@ -58,6 +58,9 @@ database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot ma
   `CurrentDamageCount >= MaxDamageCount - 1` *before* the last meal, inlined in `BedRoomPlayerDeadBefore`.
 - Enemy names: from what the em#### classes do. Not yet compared with the game.
 - Item vision ("Megusuri"): `MegusuriTime` counts up to `MegusuriMaxTime`.
+- Shots: `PlayerGun.shoot` takes `PlayerCamera.get_shootRay` (starts at the camera) to `WeaponGun.shoot`, or for blasters (bullet types 11 to 14)
+  to `PlayerGunAfterJointFixed`, which starts it near the muzzle. Both end in `fireBullet(ray, isAim)`, which adds the spread.
+  Silent aim gives that a changed copy of the ray. What reacts to being shot has an `app.Collision.HitController`.
 - Camera: `lateUpdate` adds `AdditionalHorizontal/VerticalRotation` (degrees) to the view and clears them. Negative is up.
 
 ## Releasing
