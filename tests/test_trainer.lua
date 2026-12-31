@@ -491,7 +491,7 @@ AIMING = true tick() tick() assert(camera.f.AdditionalVerticalRotation < 0.0, "a
 local AR = "app.PlayerGun.checkAttackRightCommand"
 eq(fire(AR, {}, gives(0)), 0, "no trigger") set("Triggerbot", true) tick() eq(fire(AR, {}, gives(0)), 1, "fires")
 tick() eq(fire(AR, {}, gives(0)), 0, "lets go") LOADED = 0 tick() tick() eq(fire(AR, {}, gives(0)), 0, "empty gun") LOADED = 5
-rays.EffectCheckBullet = { obj("wall", {}, { get_GameObject = obj("wall go", {}, { get_Transform = obj("wt", {}, { get_Root = NIL }) }) }) }
+rays.EffectCheckBullet = { obj("wall", {}, { get_GameObject = obj("wall go", {}, { get_Valid = true, get_Transform = obj("wt", {}, { get_Root = NIL }) }) }) }
 tick() tick() eq(fire(AR, {}, gives(0)), 0, "wall in between")
 rays.EffectCheckBullet = { collider } set("Triggerbot", false)
 local function shoot(who) -- fires from the camera, straight ahead; returns the height the shot turns to
@@ -507,12 +507,19 @@ tick() tick() eq(shoot(gun), 0.0, "aimbot leaves the shot alone")
 set("Silent aim", true) camera.f.AdditionalVerticalRotation = 0.0 tick() tick()
 eq(camera.f.AdditionalVerticalRotation, 0.0, "silent: view stays") eq(shoot(gun), 0.8, "silent: shot goes to the head")
 eq(shoot(enemy_gun), 0.0, "silent: enemy guns untouched")
-local cylinder = obj("cylinder", {}, { get_Components = array { obj("hits", {}, {}, { ["app.Collision.HitController"] = true }) } })
+local cylinder = obj("cylinder", {}, { get_Valid = true, get_Components = array { obj("hits", {}, {}, { ["app.Collision.HitController"] = true }) } })
 local stand = obj("ct", {}, { get_GameObject = cylinder }) stand.m.get_Root = stand cylinder.m.get_Transform = stand
 local cylinder_hit = obj("collider", {}, { get_GameObject = cylinder })
 -- The bullet filter meets the cylinder too, so the enemy only counts without the visibility check.
 set("Only visible", false) rays.DamageCheckDefault, rays.EffectCheckBullet = { cylinder_hit, collider }, { cylinder_hit }
 tick() tick() eq(shoot(gun), 0.0, "silent: cylinder under the crosshair")
+do -- the engine still lists an object that was just destroyed
+    local gone = obj("gone", {}, { get_GameObject = function() error("sol_lua_push: 2071668662672 is not a managed object", 0) end })
+    rays.DamageCheckDefault, rays.EffectCheckBullet = { gone, cylinder_hit }, { gone, cylinder_hit }
+    tick() tick() eq(shoot(gun), 0.0, "destroyed object in the ray skipped") clean("destroyed object: no error")
+    cylinder.m.get_Valid = false tick() tick() eq(shoot(gun), 0.8, "invalid object in the ray skipped") cylinder.m.get_Valid = true
+    rays.EffectCheckBullet = { cylinder_hit }
+end
 rays.DamageCheckDefault = { collider, cylinder_hit } tick() tick() eq(shoot(gun), 0.8, "silent: enemy in front of it")
 cylinder.m.get_Components = array {} rays.DamageCheckDefault = { cylinder_hit } tick() tick() eq(shoot(gun), 0.8, "silent: plain scenery ignored")
 AIMING = false tick() eq(shoot(gun), 0.0, "silent: only while aiming") AIMING = true tick()

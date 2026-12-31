@@ -59,6 +59,8 @@ tested against the mock engine and the game's own type data.
   `CurrentDamageCount >= MaxDamageCount - 1` *before* the last meal, inlined in `BedRoomPlayerDeadBefore`.
 - Enemy names: from what the em#### classes do. Not yet compared with the game.
 - Item vision ("Megusuri"): `MegusuriTime` counts up to `MegusuriMaxTime`.
+- Ray hits: `Collidable.get_GameObject` only reads a stored pointer (+0x40), so after the object is destroyed it can lead nowhere, and
+  REFramework raises "sol_lua_push: ... is not a managed object". `hit_object` skips such hits. Reported for RE8Trainer, not reproduced in play.
 - Shots: `PlayerGun.shoot` takes `PlayerCamera.get_shootRay` (starts at the camera) to `WeaponGun.shoot`, or for blasters (bullet types 11 to 14)
   to `PlayerGunAfterJointFixed`, which starts it near the muzzle. Both end in `fireBullet(ray, isAim)`, which adds the spread.
   Silent aim gives that a changed copy of the ray. What reacts to being shot has an `app.Collision.HitController`.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 — 2026-12-31
+
+- Fixed the error "is not a managed object", which could turn off the aimbot, triggerbot and ESP. It most likely came from an object being destroyed while in the line of fire.
+- Errors of the aimbot, triggerbot and ESP on the Status page now include the line of the script, for bug reports.
+
 ## 1.1.0 — 2026-12-31
 
 - ESP: traps, in orange. Tripwires, trapped crates, gas traps, and the laser traps, turrets and mold traps of the DLCs.
