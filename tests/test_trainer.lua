@@ -1,0 +1,479 @@
+-- Mock of the REFramework Lua API and the game objects the trainer touches,
+-- followed by the test cases. Run through run_tests.py, which sets SCRIPT.
+-- Every eq() prints "ok ..." or raises.
+-- Stricter than the game: unknown methods and fields raise, there they are silently nil.
+local hooks, cbs, saved, ptr = {}, {}, nil, {}
+local KEYS, CLICK, CHECK, SLIDE, PICK, NAV, ERR = {}, {}, {}, {}, {}, nil, nil
+local labels = {}
+
+local function eq(a, b, w)
+    if a ~= b then error(w .. ": got " .. tostring(a) .. " want " .. tostring(b), 2) end
+    print("ok  " .. w)
+end
+
+local function obj(kind, fields, methods, bases)
+    local o = { kind = kind, f = fields or {}, m = methods or {} }
+    o.addr = #ptr + 1
+    ptr[o.addr] = o
+    function o:call(n, ...)
+        local f = self.m[n]
+        if f == nil then error("mock " .. kind .. " has no method " .. n) end
+        if type(f) == "function" then return f(...) end
+        return f
+    end
+    function o:get_address() return self.addr end
+    function o:get_field(n)
+        if self.f[n] == nil then error("mock " .. kind .. " has no field " .. n) end
+        local v = self.f[n]
+        if v == NIL then return nil end
+        return v
+    end
+    function o:set_field(n, v)
+        local old = self.f[n]
+        if old == nil then error("mock " .. kind .. " has no field " .. n) end
+        if type(old) == "number" then assert(math.type(old) == math.type(v), n .. " number type") end
+        self.f[n] = v
+    end
+    function o:write_float(at, v) self.floats = self.floats or {} self.floats[at] = v end
+    function o:get_type_definition()
+        return { is_a = function(_, t) return t == kind or (bases and bases[t]) or false end }
+    end
+    function o:add_ref() return self end
+    return o
+end
+NIL = {}
+local function list(t)
+    return obj("List", {}, { get_Count = function() return #t end, get_Item = function(i) return t[i + 1] end })
+end
+local function array(t) return { get_elements = function() return t end } end
+local function v3(x, y, z) return { x = x, y = y, z = z } end
+Vector3f = { new = v3 }
+Vector2f = { new = function(x, y) return { x = x, y = y } end }
+
+---------------------------------------------------------------- the game
+local info = obj("info", { Health = 500.0, MaxHealth = 1000.0 })
+info.m.set_health = function(v) info.f.Health = v end
+local damage = obj("damage", { HealthInfo = info, CharType = 0 }, {
+    getHealthInfo = info, get_health = function() return info.f.Health end, get_maxHealth = 1000.0,
+    recoveryHealthAll = function(n) info.f.Health = n end, addMaxHealth = function(n) MAXUP = n end })
+local threshold = obj("assist", { ScreenThreshold = 0.25 })
+local camera = obj("camera", { PlayerCameraParameter = obj("pcp", { AimAssist = threshold }), CameraType = 0,
+    AdditionalHorizontalRotation = 0.0, AdditionalVerticalRotation = 0.0 }, { get_isGunAim = function() return AIMING == true end })
+local movement = obj("movement", { _AccelSec = 0.3, _DeccelSec = 0.4 })
+local order = obj("order", { IsJogForbidden = true, IsCrouchForbidden = true, IsUpperActionForbidden = true,
+    IsGuardForbidden = true, IsOpenQuickSlotForbidden = true })
+local param = obj("param", { MaxLoadNum = 10, DiffusionNum = 1, Range = 50.0, Radius = 0.5, DiffusionRadius = 0.6, AimDiffusionRadius = 0.7 })
+local LOADED = 5
+local function gun_of(user)
+    return obj("gun", { UserType = user, WeaponGunParameter = param }, {
+        get_loadNum = function() return LOADED end, set_loadNum = function(n) LOADED = n end, get_maxLoadNum = 10,
+        get_isLoadNumInfinity = false }, { ["app.WeaponGun"] = true })
+end
+local gun, enemy_gun = gun_of(0), gun_of(1)
+local HELD = gun
+local lamp = obj("lamp", {}, { get_Intensity = 2.0, get_Color = "white", set_Intensity = function(v) LAMP = v end,
+    set_Color = function(v) LAMPCOLOR = v end })
+
+local function item_data(category, name, max) return obj("data", { Category = category, NameMsg = name, MaxStackNum = max }) end
+local DATA = { HandgunBullet = item_data(2, "Handgun Ammo", 30), Fuse = item_data(4, "Fuse", 1), Herb = item_data(7, "Herb", 5),
+    CylinderKey = item_data(4, "Lock Pick", 1), Knife = item_data(1, "Knife", 1), CKnife = item_data(1, "Knife", 1), Chapter1Map = item_data(6, "Map", 1) }
+local function str(s) return obj("string", {}, { ToString = s }) end
+local COUNT = 7
+local item = obj("item", { ItemDataID = "HandgunBullet" }, { get_ItemData = DATA.HandgunBullet, getMaxStackNum = 30,
+    getStackNum = function() return COUNT end, setStackNum = function(n) COUNT = n end }, { ["app.Item"] = true })
+local slot = obj("slot", { ItemBehavior = obj("item2", { ItemDataID = "Herb" },
+    { get_ItemData = DATA.Herb, getStackNum = 1, getMaxStackNum = 5 }) })
+local boxed = obj("boxed", { ItemDataID = "Herb", Num = 2 })
+local ROOM, ADDED, SIZE = true, nil, 0
+local box = obj("box", {}, { get_Items = list { boxed }, isCanAddItem = function() return ROOM end,
+    addItem = function(id, n, extra) ADDED = id.m.ToString .. " " .. n .. " " .. tostring(extra) return true end })
+local inventory = obj("inventory", {}, { get_ItemBoxData = box, get_ItemList = list { item, slot },
+    get_ExtendLv = function() return SIZE end, setExtendLv = function(n) SIZE = n end })
+local EVENT = false
+local status = obj("status", { PlayerDamageController = damage, PlayerCamera = camera, PlayerMovement = movement, PlayerGun = obj("pg"),
+    PlayerOrder = order, EquipManager = obj("equip", {}, { get_equipWeaponRight = function() return HELD end }), Inventory = inventory,
+    PlayerHandLight = obj("phl", { HandLightPowerController = obj("hlp", { _Light = lamp }) }) },
+    { get_isEventActionActive = function() return EVENT end, get_isGameEventActive = false }, { ["app.PlayerStatus"] = true })
+local POS = v3(1, 2, 3)
+local transform = obj("transform", {}, { get_Position = function() return POS end, get_Rotation = "ROT", set_Position = function(p) POS = p end })
+transform.m.get_Root = transform
+local mover = obj("mover", {}, { ["warp(via.vec3, via.Quaternion)"] = function(p, r) POS, WARPROT = p, r end })
+local PLAYING, VALID = false, true
+local player_go = obj("go", {}, { get_Valid = function() return VALID end, get_Transform = transform,
+    get_Components = function() assert(VALID, "destroyed object") return array { status } end,
+    ["getComponent(System.Type)"] = function(t) return t == "app.MovementController" and mover or nil end })
+
+local manager = obj("game", { IsMegusuriOn = false, MegusuriTime = 5.0, MegusuriRangeSq = 100.0, GameDifficulty = 1,
+    LastSavePlayTime = 3700.0, RestartCount = 3 }, { megusuriEndRequest = function(s) VISIONEND = s end })
+manager.m.megusuriStart = function(skill, time) manager.f.IsMegusuriOn = true VISION = { skill, time } end
+manager.m.set_gameDifficulty = function(n) manager.f.GameDifficulty = n end
+local icon = obj("icon", { FarCameraInDistSq = 4.0 })
+local thing = obj("thing", { CameraInDistMaxSq = 2.0, FarIconDisp = icon })
+local THINGS = { thing }
+local scene = obj("scene", {}, { set_TimeScale = function(n) TS = n end })
+local S = {
+    ["app.ObjectManager"] = obj("om", {}, { ["getPlayer()"] = function() return PLAYING and player_go or nil end }),
+    ["app.ItemManager"] = obj("im", { _ItemSettings = list { obj("settings", { _Settings = (function()
+        local all = {}
+        for id, data in pairs(DATA) do data.f.ItemDataID = id all[#all + 1] = data end
+        return list(all)
+    end)() }) } }, { findItemData = function(id) return DATA[id.m.ToString] end }),
+    ["app.GameManager"] = manager,
+    ["app.InteractManager"] = obj("interact", { ListObj = list(THINGS) }),
+}
+
+---------------------------------------------------------------- REFramework
+local shake = { PositionMovement = 0 }
+local rays = {}
+local query = obj("query", {}, { clearOptions = NIL, enableAllHits = NIL, enableNearSort = NIL, set_FilterInfo = function(f) FILTER = f end,
+    ["setRay(via.vec3, via.vec3)"] = function(a, b) RAY = { a, b } end })
+local result = obj("result", {}, { clear = NIL, get_NumContactPoints = function() return #(rays[FILTER] or {}) end,
+    getContactCollidable = function(i) return rays[FILTER][i + 1] end,
+    getContactPoint = function() return obj("point", { Position = v3(0, 1, -5) }) end })
+local function to_int(v) return type(v) == "table" and v.addr or v end
+sdk = {
+    PreHookResult = { SKIP_ORIGINAL = "skip" },
+    get_managed_singleton = function(n) return S[n] end,
+    typeof = function(n) return n end,
+    to_ptr = function(x) assert(math.type(x) == "integer", "to_ptr needs an integer") return x end,
+    to_int64 = to_int, to_float = function(x) return x end,
+    float_to_ptr = function(x) assert(math.type(x) == "float", "float_to_ptr needs a float") return x end,
+    to_managed_object = function(a) return ptr[to_int(a)] end,
+    create_managed_string = str,
+    create_instance = function(t) return t:find("Query") and query or result end,
+    get_primary_camera = function() return obj("cam", {}, { get_FOV = 60.0,
+        get_WorldMatrix = { [2] = v3(0, 0, 1), [3] = v3(0, 1, 0) } }) end,
+    find_type_definition = function(t)
+        return {
+            get_field = function(_, f)
+                return { get_data = function() return f end, get_offset_from_base = function() SHAKES = (SHAKES or 0) + 16 return SHAKES end }
+            end,
+            get_fields = function()
+                local out = { { get_name = function() return "NoName" end, is_static = function() return true end } }
+                for id in pairs(DATA) do out[#out + 1] = { get_name = function() return id end, is_static = function() return true end } end
+                return out
+            end,
+            get_method = function(_, m)
+                return { t = t, m = m, call = function(_, _, a)
+                    if m == "get_CurrentScene" then return scene end
+                    if m:find("^get%(") then return a end
+                end }
+            end,
+        }
+    end,
+    hook = function(m, pre, post) HOOKED = (HOOKED or "") .. m.t .. "::" .. m.m .. "\n" hooks[m.t .. "." .. m.m:gsub("%(.*System.Guid.*", "")] = { pre, post } end,
+}
+local storage
+thread = { get_hook_storage = function() return storage end }
+-- Runs a hooked method as the game would. original(args) returns its result.
+local function fire(name, args, original)
+    local h = hooks[name]
+    if not h then error("not hooked: " .. name) end
+    local before = storage
+    storage = {}
+    local mine = storage
+    local skip = h[1] and h[1](args)
+    local ret = "skipped"
+    if skip ~= "skip" and original then ret = original(args) end
+    storage = mine
+    if h[2] then ret = h[2](ret) end
+    storage = before
+    return ret, skip == "skip"
+end
+json = { load_file = function() return CFG end, dump_file = function(_, c) saved = c end }
+log = { info = function() end, error = function(m) ERR = m end }
+local DRAW = true
+reframework = { get_game_name = function() return "re7" end, is_drawing_ui = function() return DRAW end,
+    is_key_down = function(_, k) return KEYS[k] == true end, get_first_key_down = function() return (next(KEYS)) end }
+re = setmetatable({}, { __index = function(_, n)
+    return function(a, b)
+        local f, old = b or a, cbs[n]
+        cbs[n] = old and function() old() f() end or f
+    end
+end })
+local function xy(x, y) return function() return { x = x, y = y } end end
+local function changed(set, l, v)
+    if set[l] ~= nil then return true, set[l] end
+    return false, v
+end
+local canvas = setmetatable({}, { __index = function(_, n)
+    return function(_, ...) for i = 1, select("#", ...) do assert(select(i, ...) ~= nil, n) end end
+end })
+local depth = 0
+imgui = {
+    ImGuiStyleVar = { Alpha = 0, FramePadding = 11 }, get_window_size = xy(100000, 1000), get_window_pos = xy(0, 0),
+    get_cursor_pos = xy(0, 0), get_cursor_screen_pos = xy(0, 0), get_display_size = xy(1920, 1080),
+    get_scroll_max_y = function() return 0 end, calc_text_size = function(s) return { x = #s * 8, y = 16 } end,
+    text = function(s) assert(type(s) == "string") labels[s] = true end,
+    text_colored = function(s) assert(type(s) == "string") labels[s] = true end,
+    tree_node = function() return true end,
+    button = function(l) labels[l] = true return l == NAV or CLICK[l] == true end,
+    invisible_button = function(l) return l == NAV or CLICK[l] == true end,
+    checkbox = function(l, v) assert(type(v) == "boolean", l) labels[l] = true return changed(CHECK, l, v) end,
+    slider_float = function(l, v) assert(math.type(v) == "float", l) return changed(SLIDE, l, v) end,
+    slider_int = function(l, v) assert(math.type(v) == "integer", l) return changed(SLIDE, l, v) end,
+    combo = function(l, v, t) assert(t[v], l .. " index") labels[l] = t return changed(PICK, l, v) end,
+    is_item_hovered = function() return false end,
+    begin_window = function() depth = depth + 1 end, end_window = function() depth = depth - 1 end,
+    begin_group = function() depth = depth + 1 end, end_group = function() depth = depth - 1 end,
+    begin_child_window = function() depth = depth + 1 end, end_child_window = function() depth = depth - 1 end,
+    push_style_color = function(slot) assert(slot < 33) depth = depth + 1 end,
+    pop_style_color = function(n) depth = depth - n end,
+    push_style_var = function() depth = depth + 1 end, pop_style_var = function(n) depth = depth - n end,
+}
+for _, n in ipairs { "same_line", "spacing", "set_cursor_screen_pos", "set_next_item_width", "set_next_window_size",
+    "set_next_window_pos", "set_tooltip", "tree_pop" } do imgui[n] = function() end end
+
+CFG = { damage_taken = "bad", no_such_setting = true, move_speed = 1.0, keys = { heal = 0x66, nonsense = 5 } }
+dofile(SCRIPT)
+eq(saved.damage_taken, 1.0, "wrong setting type ignored")
+eq(saved.no_such_setting, nil, "unknown setting ignored")
+local T = 0
+os.clock = function() T = T + 1 return T end
+local function tick() cbs.on_pre_application_entry() end
+local PAGES = { "Player", "Combat", "ESP and aimbot", "Teleport", "Items", "World", "DLC", "Hotkeys", "Status" }
+local function ui()
+    labels = {}
+    cbs.on_draw_ui()
+    for _, p in ipairs(PAGES) do NAV = p .. "##nav" cbs.on_frame() end
+    NAV = nil
+    assert(depth == 0, "imgui left open: " .. depth)
+end
+local function set(l, v)
+    ui() assert(labels[l], "no such switch: " .. l)
+    CHECK = { [l] = v } ui() CHECK = {}
+end
+local function click(l)
+    ui() assert(labels[l], "no such button: " .. l)
+    CLICK = { [l] = true } ui() CLICK = {} tick()
+end
+local function slide(l, v) SLIDE = { ["##" .. l] = v } ui() SLIDE = {} tick() end
+local function tap(k) KEYS = { [k] = true } cbs.on_frame() cbs.on_frame() KEYS = {} cbs.on_frame() end
+local function gives(v) return function() return v end end
+local function clean(w) eq(ERR, nil, w) end
+
+---------------------------------------------------------------- menu
+tick() ui() clean("no player: no errors")
+VALID = false PLAYING = true tick() ui() clean("destroyed player object: no errors")
+VALID = true tick() ui() clean("in game: no errors")
+imgui.get_window_draw_list = function() return canvas end
+imgui.push_font_size, imgui.pop_font_size, imgui.item_size = function() depth = depth + 1 end, function() depth = depth - 1 end, function() end
+ui() ui() clean("drawn menu: no errors")
+imgui.get_window_draw_list, imgui.push_font_size = nil, nil
+
+---------------------------------------------------------------- health
+local ADC, GUARD = "app.DamageController.addDamageCore", "app.PlayerDamageController.checkGuardSuccess(via.GameObject, app.Collision.AttackUserData)"
+local enemy_info = obj("enemy info", { Health = 100.0, MaxHealth = 100.0 })
+local enemy_damage = obj("enemy damage", { HealthInfo = enemy_info, CharType = 1 }, { get_isDead = function() return enemy_info.f.Health <= 0 end,
+    get_health = function() return enemy_info.f.Health end, get_maxHealth = 100.0 })
+local function set_health(i, v)
+    local args = { 0, i, v }
+    fire("app.HealthInfo.set_health", args, function(a) i.f.Health = a[3] end)
+end
+local function hit(target, amount)
+    local i = target.f.HealthInfo
+    fire(ADC, { 0, target, 0 }, function() set_health(i, i.f.Health - amount) end)
+    return i.f.Health
+end
+eq(hit(damage, 100.0), 400.0, "damage as usual")
+slide("damage_taken", 0.25) eq(hit(damage, 100.0), 375.0, "a quarter of the damage")
+set("God mode", true) eq(hit(damage, 5000.0), 1000.0, "god mode") set("God mode", false) slide("damage_taken", 1.0)
+eq(hit(enemy_damage, 10.0), 90.0, "enemy damage as usual")
+slide("damage_dealt", 3.0) eq(hit(enemy_damage, 10.0), 60.0, "three times the damage")
+set("One-hit kills", true) eq(hit(enemy_damage, 1.0), 0.0, "one-hit kill") enemy_info.f.Health = 100.0
+eq(hit(damage, 100.0), 900.0, "one-hit kills: not for the player")
+fire(ADC, { 0, enemy_damage, 0 }, function() set_health(enemy_info, 99.0) set_health(enemy_info, 1.0) end)
+eq(enemy_info.f.Health, 1.0, "the game may still save the target") enemy_info.f.Health = 50.0
+set_health(enemy_info, 40.0) eq(enemy_info.f.Health, 40.0, "health changes outside a hit untouched")
+set("One-hit kills", false) slide("damage_dealt", 1.0) enemy_info.f.Health = 100.0
+click("Heal") eq(info.f.Health, 1000.0, "heal") click("+250 max health") eq(MAXUP, 250.0, "max health")
+local E = "app.PlayerDamageController.get_isEnableDamage"
+eq(fire(E, { 0, damage }, gives(1)), 1, "hits count") set("Ignore hits", true) eq(fire(E, { 0, damage }, gives(1)), 0, "hits ignored")
+eq(fire(GUARD, {}, gives(0)), 0, "guard off") set("Always guard", true) eq(fire(GUARD, {}, gives(0)), 1, "guard on")
+
+---------------------------------------------------------------- guns
+for _, class in ipairs { "app.WeaponGun", "app.CH8WeaponGun" } do
+    for _, t in ipairs { { ".get_isLoadNumInfinity", "No reload", 0, 1 }, { ".get_isBulletStackNumInfinity", "Unlimited reserve ammo", 0, 1 },
+        { ".get_recoilXAngle", "No recoil", 2.5, 0.0 }, { ".get_recoilYAngle", "No recoil", 2.5, 0.0 } } do
+        set(t[2], false) eq(fire(class .. t[1], { 0, gun }, gives(t[3])), t[3], class .. t[1] .. " off")
+        set(t[2], true) eq(fire(class .. t[1], { 0, gun }, gives(t[3])), t[4], class .. t[1] .. " on")
+        eq(fire(class .. t[1], { 0, enemy_gun }, gives(t[3])), t[3], class .. t[1] .. " not for enemies")
+    end
+    gun.m.get_weaponGunParameter = class == "app.CH8WeaponGun" and param or nil
+    local FB, during = class .. ".fireBullet(via.Ray, System.Boolean)", nil
+    local function shot() during = param.f.DiffusionRadius end
+    set("No spread", false) fire(FB, { 0, gun }, shot) eq(during, 0.6, class .. " spread")
+    set("No spread", true) fire(FB, { 0, gun }, shot) eq(during, 0.0001, class .. " no spread")
+    eq(param.f.DiffusionRadius + param.f.Radius, 1.1, "spread restored")
+    fire(FB, { 0, enemy_gun }, shot) eq(during, 0.6, "enemy spread")
+end
+local SH = "app.WeaponGun.shoot(via.Ray, System.Boolean, System.Boolean)"
+local function shoot() LOADED = LOADED - 1 end
+fire(SH, { 0, gun }, shoot) eq(LOADED, 4, "shot costs a bullet") set("Shots are free", true)
+fire(SH, { 0, gun }, shoot) eq(LOADED, 4, "shot refunded") fire(SH, { 0, enemy_gun }, shoot) eq(LOADED, 3, "enemy shot not refunded")
+click("Fill##clip") eq(LOADED, 10, "fill clip") click("+25##clip") eq(LOADED, 35, "+25")
+HELD = nil click("Fill##clip") clean("no gun: no errors") HELD = gun tick()
+slide("MaxLoadNum", 99) eq(param.f.MaxLoadNum, 99, "clip size") slide("Range", 80.0) eq(param.f.Range, 80.0, "range")
+click("Reset all guns") eq(param.f.MaxLoadNum + param.f.Range, 60.0, "guns reset")
+local RL = "app.PlayerStatus.get_passiveReloadSpeedRate"
+eq(fire(RL, {}, gives(1.2)), 1.2, "reload speed") slide("reload_speed", 35.0) eq(fire(RL, {}, gives(1.2)), 35.0, "fast reload")
+local RI = "app.Inventory.reduceItem(System.String, System.Int32, System.Boolean)"
+eq(fire(RI, { 0, inventory, str("Herb"), 1 }, gives(1)), 1, "items used") set("Unlimited items", true)
+local r, skipped = fire(RI, { 0, inventory, str("Herb"), 1 }, gives(0)) eq(r, 1, "item kept: success") eq(skipped, true, "item kept")
+r, skipped = fire(RI, { 0, inventory, str("Fuse"), 1 }, gives(1)) eq(skipped, false, "key used up")
+r, skipped = fire(RI, { 0, inventory, str("CylinderKey"), 1 }, gives(1)) eq(skipped, true, "lock pick kept")
+set("Keep story keys too", true) r, skipped = fire(RI, { 0, inventory, str("Fuse"), 1 }, gives(1)) eq(skipped, true, "key kept on request")
+
+---------------------------------------------------------------- movement and view
+local MS = "app.PlayerMovement.getMoveSpeed"
+eq(fire(MS, {}, gives(2.0)), 2.0, "speed") slide("move_speed", 2.0) eq(fire(MS, {}, gives(2.0)), 4.0, "double speed")
+eq(fire("app.CH9PlayerMovement.getMoveSpeed", {}, gives(2.0)), 4.0, "double speed, Joe")
+local BS = "app.PlayerMovement.getMoveDirectionSpeedRate"
+eq(fire(BS, {}, gives(0.5)), 0.5, "slow backwards") set("Full speed backwards", true) eq(fire(BS, {}, gives(0.5)), 1.0, "fast backwards")
+set("Instant acceleration", true) tick() eq(movement.f._AccelSec, 0.0, "instant acceleration")
+set("Instant acceleration", false) tick() eq(movement.f._AccelSec, 0.3, "acceleration restored") eq(movement.f._DeccelSec, 0.4, "deceleration restored")
+eq(order.f.IsJogForbidden, true, "restricted") set("Lift restrictions", true) tick() eq(order.f.IsJogForbidden, false, "restrictions lifted")
+slide("game_speed", 0.5) eq(TS, 0.5, "slow motion") slide("game_speed", 1.0) eq(TS, 1.0, "normal time")
+local SK = "app.PlayerCamera.updateCameraShakeValue"
+r, skipped = fire(SK, { 0, camera }) eq(skipped, false, "shake") set("No camera shake", true)
+r, skipped = fire(SK, { 0, camera }) eq(skipped, true, "no shake") local ones = 0
+for _, v in pairs(camera.floats) do ones = ones + v end eq(ones, 5.0, "five rotations set to none")
+set("Stronger aim assist", true) tick() eq(threshold.f.ScreenThreshold, 1000.0, "aim assist")
+set("Stronger aim assist", false) tick() eq(threshold.f.ScreenThreshold, 0.25, "aim assist restored")
+set("Custom flashlight", true) slide("light_power", 3.0) slide("light_b", 0.0) eq(LAMP, 6.0, "flashlight power") eq(LAMPCOLOR.z, 0.0, "flashlight colour")
+set("Custom flashlight", false) tick() eq(LAMP, 2.0, "flashlight restored") eq(LAMPCOLOR, "white", "flashlight colour restored")
+
+---------------------------------------------------------------- teleport
+click("Save position") POS = v3(9, 9, 9) click("Load position") eq(POS.x, 1, "load position") eq(WARPROT, "ROT", "keeps the direction")
+click("Undo teleport") eq(POS.x, 9, "undo teleport")
+PICK = { ["##Area"] = 2 } ui() PICK = { ["##Place"] = 2 } ui() PICK = {} ui()
+eq(#labels["##Area"], 8, "eight areas") click("Teleport") eq(math.type(POS.x), "float", "teleported") assert(POS.x ~= 9)
+
+---------------------------------------------------------------- items
+tick() ui() eq(table.concat(labels["##Category"], "|"), "Ammo|Weapons|Materials|Key items", "categories")
+PICK = { ["##Category"] = 2 } ui() PICK = {} ui() eq(table.concat(labels["##Item"], "|"), "Knife|Knife [CKnife]", "same names told apart")
+click("Add item") eq(ADDED, "Knife 10 nil", "added to the box") ROOM, ADDED = false, nil click("Add item") eq(ADDED, nil, "full box")
+click("Fill##Inventory1") eq(COUNT, 30, "fill stack") click("+10##Item box1") eq(boxed.f.Num, 12, "box count") click("Size 3") eq(SIZE, 2, "size")
+
+---------------------------------------------------------------- world
+local MF, IC = "app.MapManager.get_MapFullOpen", "app.ItemHereIcon.calcFadeVal"
+eq(fire(MF, {}, gives(0)), 0, "map") set("Full map", true) eq(fire(MF, {}, gives(0)), 1, "full map")
+local door, seen = obj("door", { IsLocked = true }), nil
+local function push() seen = door.f.IsLocked end
+fire("app.DoorPush.setInteract", { 0, door }, push) eq(seen, true, "locked") set("Open locked doors", true)
+fire("app.DoorPush.setInteract", { 0, door }, push) eq(seen, false, "opens") eq(door.f.IsLocked, true, "lock restored")
+set("Item vision", true) tick() eq(VISION[2], 0.0, "vision started") eq(manager.f.MegusuriRangeSq, 100000.0, "vision range")
+eq(manager.f.MegusuriTime, 0.0, "vision stays") eq(fire(IC, {}, gives(0.2)), 1.0, "icons fully visible")
+set("Item vision", false) tick() eq(VISIONEND, false, "vision ended") eq(manager.f.MegusuriRangeSq, 100.0, "range restored")
+VISIONEND = nil tick() eq(VISIONEND, nil, "vision ended once")
+set("Highlight interactables", true) tick() tick() eq(thing.f.CameraInDistMaxSq, 2000000.0, "seen from afar, once") eq(icon.f.FarCameraInDistSq, 4000000.0, "icon")
+THINGS[1] = nil tick() eq(thing.f.CameraInDistMaxSq, 2.0, "unlisted: restored") THINGS[1] = thing tick()
+set("Highlight interactables", false) tick() eq(icon.f.FarCameraInDistSq, 4.0, "highlight restored")
+click("Madhouse##difficulty") eq(manager.f.GameDifficulty, 2, "difficulty")
+click("Reset##time") eq(manager.f.LastSavePlayTime, 0.0, "play time") click("Reset##restarts") eq(manager.f.RestartCount, 0, "restarts")
+clean("no errors so far")
+
+---------------------------------------------------------------- enemies
+local TH = "app.AI.ThinkBase.updateThinkOff"
+local function joint(name, y) return obj("joint", {}, { get_Name = name, get_Position = v3(0, y, -5) }) end
+local body = obj("enemy transform", {}, { get_Position = v3(0, 0, -5), get_Joints = array { joint("Head", 1.8), joint("spine_1", 1.2) } })
+body.m.get_Root = body
+local HERE = true
+local enemy_go = obj("enemy go", {}, { get_Valid = function() return HERE end, get_Draw = true, get_Name = "Em4000_01", get_Transform = body,
+    set_TimeScale = function(n) ETS = n end })
+local thinker = obj("think", { IsThinkOff = false, ["<status>k__BackingField"] = obj("es", {
+    ["<enemyDamageController>k__BackingField"] = enemy_damage, ["<enemyActionController>k__BackingField"] = NIL }) },
+    { get_GameObject = enemy_go }, { ["app.EnemyThinkBase"] = true })
+r, skipped = fire(TH, { 0, thinker }) eq(skipped, false, "AI on") set("Enemy AI off", true)
+r, skipped = fire(TH, { 0, thinker }) eq(skipped, true, "AI off") eq(thinker.f.IsThinkOff, true, "AI marked off") set("Enemy AI off", false)
+set("Freeze enemies", true) tick() eq(ETS, 0.0, "frozen") tap(0x6D) tick() eq(ETS, 1.0, "unfrozen")
+
+local shapes = {}
+draw = setmetatable({ world_to_screen = function(p) return { x = 500 + p.x, y = 500 - p.y * 100 } end },
+    { __index = function(_, n) return function(...) shapes[#shapes + 1] = { n, ... } end end })
+local function drawn(kind)
+    shapes = {} cbs.on_application_entry() cbs.on_frame()
+    local n, text = 0, nil
+    for _, s in ipairs(shapes) do if s[1] == kind then n, text = n + 1, s[2] end end
+    return n, text
+end
+local collider = obj("collider", {}, { get_GameObject = enemy_go })
+rays.EffectCheckBullet, rays.DamageCheckDefault = { collider }, { collider }
+eq(drawn("outline_rect"), 0, "ESP off") set("ESP", true) tick() tick() eq(drawn("outline_rect"), 1, "ESP box")
+eq(select(2, drawn("text")), "Molded  5 m  100 / 100", "ESP label")
+EVENT = true eq(drawn("outline_rect"), 0, "ESP hidden in events") EVENT = false
+enemy_info.f.Health = 0.0 eq(drawn("outline_rect"), 0, "dead: no box") enemy_info.f.Health = 100.0
+set("Aimbot", true) tick() eq(camera.f.AdditionalVerticalRotation, 0.0, "aimbot waits for aiming")
+AIMING = true tick() tick() assert(camera.f.AdditionalVerticalRotation < 0.0, "aims up") eq(camera.f.AdditionalHorizontalRotation, 0.0, "straight ahead")
+local AR = "app.PlayerGun.checkAttackRightCommand"
+eq(fire(AR, {}, gives(0)), 0, "no trigger") set("Triggerbot", true) tick() eq(fire(AR, {}, gives(0)), 1, "fires")
+tick() eq(fire(AR, {}, gives(0)), 0, "lets go") LOADED = 0 tick() tick() eq(fire(AR, {}, gives(0)), 0, "empty gun") LOADED = 5
+rays.EffectCheckBullet = { obj("wall", {}, { get_GameObject = obj("wall go", {}, { get_Transform = obj("wt", {}, { get_Root = NIL }) }) }) }
+tick() tick() eq(fire(AR, {}, gives(0)), 0, "wall in between")
+HERE = false tick() tick() eq(drawn("outline_rect"), 0, "gone enemy dropped") clean("enemies: no errors")
+
+---------------------------------------------------------------- DLC
+local CS = "app.CardGameMaster.calcSum"
+eq(fire(CS, { 0, 0, 2, 0 }, gives(14)), 14, "card total") set("Set your total", true) eq(fire(CS, { 0, 0, 2, 0 }, gives(14)), 21, "21")
+slide("card_player_sum", 17) eq(fire(CS, { 0, 0, 2, 0 }, gives(14)), 17, "17") eq(fire(CS, { 0, 0, 1, 1 }, gives(14)), 14, "opponent untouched")
+set("Reveal the opponent's total", true) eq(fire(CS, { 0, 0, 1, 1 }, function(a) return a[4] end), 0, "face-down card counted")
+set("Opponent always busts", true) eq(fire(CS, { 0, 0, 1, 1 }, gives(14)), 1053, "bust")
+local master = obj("master", { IsCardExchangeRequested = false }) S["app.CardGameManager"] = obj("cards", { NowMaster = master })
+set("Deal new cards", true) tick() eq(master.f.IsCardExchangeRequested, true, "new cards")
+local gimmick = obj("gimmick", {}, { set_isMotherCheckOK = function(v) NOTICED = v end })
+fire("app.BedRoom.BedRoomMonitoringGimick.checkGimickState", { 0, gimmick }) eq(NOTICED, nil, "she looks")
+set("Marguerite never notices", true) fire("app.BedRoom.BedRoomMonitoringGimick.checkGimickState", { 0, gimmick }) eq(NOTICED, true, "never notices")
+S["app.BedRoom.BedRoomManager"] = obj("bed", { MotherReturnTimer = obj("timer", {}, { set_isSet = NIL, forceOver = function() CAME = true end }) })
+click("Make her come now") eq(CAME, true, "she comes")
+local AJ, SJ, SCRAP = "app.PlayerJunkPartsManager.addJunkParts", "app.PlayerJunkPartsManager.subJunkParts", 0
+local function add(a) SCRAP = SCRAP + a[3] end
+S["app.PlayerJunkPartsManager"] = obj("junk", {}, { get_CurrentJunkPartsCount = function() return SCRAP end,
+    addJunkParts = function(n) fire(AJ, { 0, 0, n }, add) end })
+fire(AJ, { 0, 0, 10 }, add) eq(SCRAP, 10, "scrap") slide("scrap_mult", 3.0) fire(AJ, { 0, 0, 10 }, add) eq(SCRAP, 40, "triple scrap")
+click("+1000##scrap") eq(SCRAP, 1040, "+1000 is not multiplied")
+eq(fire(SJ, { 0, 0, 5 }, gives(0)), 0, "cannot pay") set("Unlimited scrap", true) r, skipped = fire(SJ, { 0, 0, 5 }, gives(0))
+eq(r, 1, "paid") eq(skipped, true, "for free") local PRICE = "app.CraftItemManager.getItemPrice"
+eq(fire(PRICE, {}, gives(50)), 50, "price") set("Everything is free", true) eq(fire(PRICE, {}, gives(50)), 0, "free")
+local crusher = obj("crusher", { ProductionTimer = 1.0 }) slide("crusher_speed", 3.0)
+fire("app.Crusher.update", { 0, crusher }, function() crusher.f.ProductionTimer = 1.5 end) eq(crusher.f.ProductionTimer, 2.5, "triple crusher")
+fire("app.Crusher.update", { 0, crusher }, function() crusher.f.ProductionTimer = 0.2 end) eq(crusher.f.ProductionTimer, 0.2, "batch done")
+r, skipped = fire("app.CH8GameManager.updateTimeLeft", {}) eq(skipped, false, "air") set("Unlimited air", true)
+r, skipped = fire("app.CH8GameManager.updateTimeLeft", {}) eq(skipped, true, "unlimited air")
+local bomb = obj("bomb", { ItemStackNum = 3 }) local thrower = obj("thrower", { Item = bomb })
+local function throw() bomb.f.ItemStackNum = bomb.f.ItemStackNum - 1 end
+fire("app.CH8PlayerThrowable.reduceItem", { 0, thrower }, throw) eq(bomb.f.ItemStackNum, 2, "grenade used")
+set("Unlimited grenades", true) fire("app.CH8PlayerThrowable.reduceItem", { 0, thrower }, throw) eq(bomb.f.ItemStackNum, 2, "grenade kept")
+local thrown = obj("thrown", { _throwSpeedRate = 1.0 }) slide("hero_throw", 3.0)
+fire("app.CH8WeaponThrowable.onStartThrow", { 0, thrown }, function() seen = thrown.f._throwSpeedRate end) eq(seen, 3.0, "fast throw")
+eq(thrown.f._throwSpeedRate, 1.0, "throw speed restored")
+S["app.BirthdayGameMaster"] = obj("birthday", {}, { notifyGameClear = function() CLEAR = (CLEAR or 0) + 1 end })
+fire("app.BirthdayGameMaster.notifyGameStart", {}) tick() eq(CLEAR, nil, "course runs") set("Clear courses at the start", true)
+fire("app.BirthdayGameMaster.notifyGameStart", {}) tick() eq(CLEAR, 1, "course cleared") click("Clear this course now") eq(CLEAR, 2, "cleared by button")
+local function third(a) return a[3] end
+slide("jack_bonus_mult", 3.0) eq(fire("app.BirthdayTimer.addBonusTime", { 0, 0, 2.0 }, third), 2.0 * 3, "bonus time")
+local BT, clock = "app.BirthdayTimer.update", obj("clock", { BonusStop = true, CurrentBonusTime = 50 })
+fire(BT, { 0, clock }) eq(clock.f.CurrentBonusTime, 50, "bonus runs") set("Bonus time never ends", true)
+fire(BT, { 0, clock }) assert(clock.f.CurrentBonusTime > 1000000000) set("Bonus time never ends", false)
+fire(BT, { 0, clock }) eq(clock.f.CurrentBonusTime, 50, "bonus restored") set("Bonus time never ends", true) fire(BT, { 0, clock })
+clock.f.BonusStop, clock.f.CurrentBonusTime = false, 0 fire(BT, { 0, clock }) eq(clock.f.CurrentBonusTime, 0, "ended bonus stays ended")
+local tiny = obj("tiny", { TimerSec = 9.0 }) local blaster = obj("blaster", { BlasterTimer = tiny })
+local function step(n) return function() tiny.f.TimerSec = tiny.f.TimerSec + n end end
+fire("app.BirthdayBlasterManager.update", { 0, blaster }, step(-0.1)) eq(tiny.f.TimerSec, 8.9, "blaster runs out")
+set("Bonus weapon never runs out", true) fire("app.BirthdayBlasterManager.update", { 0, blaster }, step(-0.1)) eq(tiny.f.TimerSec, 8.9, "blaster stays")
+fire("app.BirthdayBlasterManager.update", { 0, blaster }, step(30.0)) eq(tiny.f.TimerSec, 38.9, "new blaster timer kept")
+local jack = obj("jack", { TargetSatietyLevel = 100.0 }) local SL = "app.SatietyLevelControl.addSatietyLevel"
+slide("jack_satiety_mult", 3.0) eq(fire(SL, { 0, jack, 5.0 }, third), 15.0, "food value") set("One meal fills Jack", true)
+eq(fire(SL, { 0, jack, 5.0 }, third), 100.0, "full")
+
+---------------------------------------------------------------- hotkeys, reset
+local before = saved.god_mode tap(0x61) eq(saved.god_mode, not before, "hotkey toggles once") tap(0x61)
+CLICK = { ["Rebind##heal"] = true } ui() CLICK = {} KEYS = { [0x70] = true } cbs.on_frame() eq(saved.keys.heal, 0x70, "rebind") KEYS = {} cbs.on_frame()
+info.f.Health = 1.0 tap(0x70) tick() eq(info.f.Health, 1000.0, "rebound key works")
+set("Enable hotkeys", false) before = saved.god_mode tap(0x61) eq(saved.god_mode, before, "hotkeys off") set("Enable hotkeys", true)
+set("Instant acceleration", true) set("Highlight interactables", true) set("Item vision", true) slide("game_speed", 2.0) slide("MaxLoadNum", 77)
+set("Freeze enemies", true) HERE = true fire(TH, { 0, thinker }) tick() tick() eq(ETS, 0.0, "frozen before the reset")
+cbs.on_script_reset()
+eq(movement.f._AccelSec, 0.3, "reset: acceleration") eq(thing.f.CameraInDistMaxSq, 2.0, "reset: highlight") eq(TS, 1.0, "reset: game speed")
+eq(param.f.MaxLoadNum, 10, "reset: gun") eq(ETS, 1.0, "reset: unfrozen") eq(manager.f.MegusuriRangeSq, 100.0, "reset: vision range")
+clean("no errors in the whole run")
+local before_error = obj("broken", {}, {}) S["app.ObjectManager"] = before_error tick() assert(ERR, "error reported") ui() eq(labels["Clear error"], true, "error shown in Status")

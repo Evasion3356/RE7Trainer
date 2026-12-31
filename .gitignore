@@ -1,0 +1,7 @@
+# Local Claude Code settings (machine-specific)
+.claude/
+__pycache__/
+# SDK dumps and caches from tools/re7sdk.py (game data, do not commit)
+/build/
+/RE7Trainer.zip
+/RE7Trainer-*.zip

@@ -1,0 +1,2260 @@
+-- RE7 Trainer for REFramework.
+-- Menu: press Insert. Its window opens together with REFramework's.
+--
+-- Threading: UI and hotkeys run on the render thread, so they only change cfg or
+-- queue work. Everything that calls into the game runs from UpdateBehavior.
+
+if reframework:get_game_name() ~= "re7" then return end
+
+local CFG_PATH = "re7_trainer.json"
+
+local cfg = {
+    -- Player
+    god_mode = false,
+    no_hits = false,
+    auto_guard = false,
+    damage_taken = 1.0,
+    move_speed = 1.0,
+    game_speed = 1.0,
+    fast_accel = false,
+    fast_back = false,
+    no_forbid = false,
+    no_shake = false,
+    light = false,         -- change the flashlight
+    light_power = 1.0,
+    light_r = 1.0,
+    light_g = 1.0,
+    light_b = 1.0,
+    -- Combat
+    infinite_clip = false, -- the game's own flag
+    no_clip_usage = false, -- shots are given back
+    infinite_reserve = false,
+    infinite_items = false,
+    keep_keys = false,     -- and story keys with it
+    no_recoil = false,
+    no_spread = false,
+    reload_speed = 1.0,
+    aim_assist = false,
+    one_hit_kill = false,
+    damage_dealt = 1.0,
+    ai_off = false,
+    -- World
+    item_vision = false,
+    highlight = false,
+    open_doors = false,
+    full_map = false,
+    -- ESP and aimbot
+    esp = false,
+    esp_box = true,
+    esp_name = true,
+    esp_health = true,
+    esp_line = false,
+    esp_distance = 60.0,   -- metres
+    aimbot = false,
+    aim_always = false,    -- false: only while aiming a gun
+    aim_visible = true,
+    aim_circle = true,
+    aim_point = 1,         -- index into AIM_POINTS
+    aim_fov = 15.0,        -- degrees from the crosshair
+    aim_smooth = 2.0,      -- 0 snaps
+    triggerbot = false,
+    trigger_always = false,
+    -- DLC
+    card_player = false,
+    card_player_sum = 21,
+    card_banker = false,
+    card_banker_sum = 1053,
+    card_reveal = false,
+    card_exchange = false,
+    bedroom_unnoticed = false,
+    scrap_free = false,
+    scrap_mult = 1.0,
+    crusher_speed = 1.0,
+    craft_free = false,
+    hero_air = false,
+    hero_grenades = false,
+    hero_throw = 1.0,
+    jack_finish = false,
+    jack_bonus_mult = 1.0,
+    jack_bonus_infinite = false,
+    jack_blaster = false,
+    jack_satiety_mult = 1.0,
+    jack_satiety_full = false,
+    hotkeys_enabled = true,
+    show_window = true,
+    keys = {
+        god_mode = 0x61,       -- Numpad 1
+        infinite_clip = 0x62,  -- Numpad 2
+        infinite_items = 0x63, -- Numpad 3
+        one_hit_kill = 0x64,   -- Numpad 4
+        ai_off = 0x65,         -- Numpad 5
+        heal = 0x66,           -- Numpad 6
+        save_pos = 0x67,       -- Numpad 7
+        load_pos = 0x68,       -- Numpad 8
+        esp = 0x69,            -- Numpad 9
+        aimbot = 0x60,         -- Numpad 0
+        triggerbot = 0x6E,     -- Numpad .
+        item_vision = 0x6B,    -- Numpad +
+        freeze_enemies = 0x6D, -- Numpad -
+        undo_pos = 0x6A,       -- Numpad *
+    },
+}
+
+do
+    local ok, loaded = pcall(json.load_file, CFG_PATH)
+    if ok and type(loaded) == "table" then
+        for k, v in pairs(loaded) do
+            if k ~= "keys" and type(v) == type(cfg[k]) then cfg[k] = v end
+        end
+        if type(loaded.keys) == "table" then
+            for k, v in pairs(loaded.keys) do
+                if cfg.keys[k] and type(v) == "number" then cfg.keys[k] = math.floor(v) end
+            end
+        end
+    end
+end
+
+local function save_cfg() json.dump_file(CFG_PATH, cfg) end
+save_cfg() -- create the file on first run, and add any new settings
+
+-- Not persisted: surprising to find on after a restart.
+local freeze_enemies = false
+
+-- Places from the Cheat Engine table's teleporter: { area, name, x, y, z }.
+local PLACES = {
+    { "Boat House", "1F - Entrance", 104.543, -3.498, 77.890 },
+    { "Boat House", "1F - Safe Room", 111.062, -3.502, 79.470 },
+    { "Boat House", "2F - Storage", 111.647, 0.496, 77.827 },
+    { "Main House", "1F - Dining Area", 20.422, 0.000, 0.788 },
+    { "Main House", "1F - Drawing Room", -21.873, -0.000, -6.532 },
+    { "Main House", "1F - Drawing Room - Supplies - Grenade Launcher", -22.184, 0.000, 2.270 },
+    { "Main House", "1F - Garage", 32.105, -1.850, -3.502 },
+    { "Main House", "1F - Kitchen", 20.846, -0.000, 7.874 },
+    { "Main House", "1F - Laundry Room", 31.157, -0.000, 12.055 },
+    { "Main House", "1F - Living Room", 13.037, 0.000, 3.429 },
+    { "Main House", "1F - Main Hall", -0.341, -0.000, 7.840 },
+    { "Main House", "1F - Main Hall - Clock Pendulum", -4.145, -0.000, 8.925 },
+    { "Main House", "1F - Main Hall - Shotgun", -0.318, 0.161, -5.248 },
+    { "Main House", "1F - Monitoring Room", -10.247, 0.000, 7.383 },
+    { "Main House", "1F - Pantry", 13.178, 0.000, 8.715 },
+    { "Main House", "1F - Safe Room - Pre-Processing Area", -18.712, -0.000, 25.281 },
+    { "Main House", "2F - Bathroom", 27.619, 4.000, 1.271 },
+    { "Main House", "2F - Grandmas Room", 11.201, 4.000, 7.330 },
+    { "Main House", "2F - Grandmas Room - Broken Shotgun", 11.519, 4.000, 10.695 },
+    { "Main House", "2F - Kids Room", 10.860, 4.000, -0.734 },
+    { "Main House", "2F - Kids Room - Main House Attic", 11.653, 7.978, 1.885 },
+    { "Main House", "2F - Master Bedroom", -8.749, 4.000, 5.134 },
+    { "Main House", "2F - Master Bedroom - Below Bed", -13.834, 1.900, 5.385 },
+    { "Main House", "2F - Master Bedroom - Storage", -10.458, 4.000, 0.309 },
+    { "Main House", "2F - Recreation Room", 19.204, 4.000, 7.278 },
+    { "Main House", "2F - Recreation Room - Blue Dogs Head", 21.881, 4.000, 3.444 },
+    { "Old House", "1F - Cellar - Stone Statuette", -52.479, -4.970, 75.406 },
+    { "Old House", "1F - Dining Room", -38.057, -2.950, 82.528 },
+    { "Old House", "1F - Entrance", -21.952, -2.950, 76.493 },
+    { "Old House", "1F - Gallery", -20.899, -2.950, 93.810 },
+    { "Old House", "1F - Gallery - Outside - Burner Grip", -17.538, -2.950, 96.268 },
+    { "Old House", "1F - Gallery - Outside - Safe Room", -2.271, -2.884, 97.223 },
+    { "Old House", "1F - Greenhouse", 41.956, -2.907, 77.705 },
+    { "Old House", "1F - Guest Room", -29.690, -2.950, 82.270 },
+    { "Old House", "1F - Living Room", -28.930, -2.950, 77.714 },
+    { "Old House", "1F - Outside - Crow Key", -41.934, -2.982, 106.810 },
+    { "Old House", "1F - Pre-Gallery - Old House Map", -23.489, -2.950, 89.092 },
+    { "Old House", "1F - Tunnel Entrance - Crank", -3.708, -2.950, 77.568 },
+    { "Old House", "1F - Water Station - Burner Nozzle", -60.247, -2.950, 91.144 },
+    { "Old House", "2F - Altar", 5.256, -0.950, 81.038 },
+    { "Old House", "2F - Contaminated Room", -10.238, 0.850, 78.867 },
+    { "Old House", "2F - Detention Room", -31.775, 0.850, 83.030 },
+    { "Old House", "2F - Detention Room - D-Series Arm", -41.986, 0.850, 82.999 },
+    { "Old House", "2F - Kids Room", -16.042, 0.850, 89.439 },
+    { "Processing Area", "Boiler Room", -20.006, -5.251, 6.125 },
+    { "Processing Area", "Dissection Room", -10.282, -5.250, 7.796 },
+    { "Processing Area", "Incinerator Room", -30.298, -5.250, 17.506 },
+    { "Processing Area", "Morgue", -3.200, -7.750, 9.378 },
+    { "Processing Area", "Processing Area Map", -21.022, -5.250, 10.226 },
+    { "Processing Area", "Red Dogs Head", -2.031, -5.250, 12.908 },
+    { "Processing Area", "Scorpion Key", -16.140, -5.250, 17.680 },
+    { "Processing Area", "Workshop - Keycard (Red)", -41.813, -5.250, 9.892 },
+    { "Salt Mine", "Cultivation Room", -20.724, -41.232, -167.345 },
+    { "Salt Mine", "Exit - Safe Room", -67.705, -16.240, -109.054 },
+    { "Salt Mine", "Office - Safe Room", -23.310, -41.230, -183.979 },
+    { "Salt Mine", "Storage Space - E-Necrotoxin", -26.136, -41.982, -175.961 },
+    { "Testing Area", "1F - Monitoring Room - D-Series Head", 35.603, -0.600, 30.632 },
+    { "Testing Area", "1F - Pre-Party Room", 57.047, -0.599, 23.184 },
+    { "Testing Area", "2F - Entrance", 38.879, 4.002, 16.786 },
+    { "Testing Area", "2F - Supply Room", 38.605, 4.013, 36.468 },
+    { "Wrecked Ship", "1F - Bunk Room [1]", 58.214, 21.400, 26.485 },
+    { "Wrecked Ship", "1F - Bunk Room [2]", 57.736, 21.400, 18.185 },
+    { "Wrecked Ship", "1F - Laundry Room - Fuse", 68.770, 21.400, 20.409 },
+    { "Wrecked Ship", "1F - Maintenance Room - Safe Room", 88.282, 21.473, 20.119 },
+    { "Wrecked Ship", "1F - Recreation Room", 61.430, 21.400, 31.649 },
+    { "Wrecked Ship", "1F - Stockroom", 80.491, 21.400, 30.738 },
+    { "Wrecked Ship", "2F - Break Room", 78.483, 25.400, 29.934 },
+    { "Wrecked Ship", "2F - Bunk Room - Captains Cabin Locker Key", 56.150, 25.400, 19.800 },
+    { "Wrecked Ship", "2F - Dining Room", 69.520, 25.400, 29.457 },
+    { "Wrecked Ship", "2F - Guest Room - Safe Room", 87.964, 25.400, 20.467 },
+    { "Wrecked Ship", "2F - Lounge", 79.816, 25.400, 23.333 },
+    { "Wrecked Ship", "3F - Control Room", 59.613, 29.400, 18.876 },
+    { "Wrecked Ship", "3F - Security", 85.816, 29.400, 22.102 },
+    { "Wrecked Ship", "3F - Shower Room", 78.161, 29.400, 24.745 },
+    { "Wrecked Ship", "3F - Sick Bay - Power Cable", 74.926, 29.406, 30.968 },
+    { "Wrecked Ship", "4F - Bridge", 67.619, 34.890, 34.240 },
+    { "Wrecked Ship", "4F - Captains Cabin - Locker", 61.132, 34.890, 18.783 },
+    { "Wrecked Ship", "4F - Captains Cabin - Lug Wrench", 60.933, 34.890, 22.078 },
+    { "Wrecked Ship", "S1 - Office", 70.571, 14.396, 32.733 },
+    { "Wrecked Ship", "S2 - Cargo Bay", 65.894, 7.890, 10.970 },
+    { "Wrecked Ship", "S2 - Locker Room", 68.188, 7.900, 22.601 },
+    { "Wrecked Ship", "S2 - No. 1 Engine Room", 95.595, 7.890, -4.706 },
+    { "Wrecked Ship", "S2 - No. 2 Engine Room", 71.726, 7.907, -3.202 },
+    { "Wrecked Ship", "S2 - Rest Area", 59.963, 7.900, 25.209 },
+    { "Yard", "Secret - Repair Kit", 7.373, -1.588, 18.647 },
+    { "Yard", "Trailer", 17.836, -1.480, 37.099 },
+}
+
+---------------------------------------------------------------- state
+local player = nil    -- { go, status, damage, damage_addr, inventory, camera, movement, gun, order, equip }
+local view = { items = {}, box = {} } -- snapshot for the UI
+local saved_pos, undo_pos = nil, nil
+local game_speed_applied = false
+local next_slow_tick = 0
+local jobs = {}
+local hook_status = {}
+local last_error, last_message = nil, nil
+
+local function queue(fn) jobs[#jobs + 1] = fn end
+
+local function guarded(what, fn, ...)
+    local ok, res = pcall(fn, ...)
+    if ok then return res end
+    last_error = what .. ": " .. tostring(res)
+    log.error("[re7_trainer] " .. last_error)
+    return nil
+end
+
+local function try_call(obj, name, ...)
+    if obj == nil then return nil end
+    local ok, res = pcall(obj.call, obj, name, ...)
+    if ok then return res end
+    return nil
+end
+
+local function each(list, fn)
+    if not list then return end
+    for i = 0, (list:call("get_Count") or 0) - 1 do
+        local e = list:call("get_Item", i)
+        if e then fn(e, i) end
+    end
+end
+
+local function is_a(obj, type_name)
+    return obj:get_type_definition():is_a(type_name)
+end
+
+local function singleton(name) return sdk.get_managed_singleton(name) end
+
+local function static_value(type_name, field)
+    return sdk.find_type_definition(type_name):get_field(field):get_data(nil)
+end
+
+-- Strings come back from the game as Lua strings or as System.String objects.
+local function text_of(s)
+    if type(s) == "userdata" or type(s) == "table" then s = try_call(s, "ToString") end
+    return type(s) == "string" and s or nil
+end
+
+-- Fields the trainer changes and later puts back: id -> { obj, field, original }.
+local overrides = {}
+
+local function release(id)
+    local o = overrides[id]
+    if not o then return end
+    overrides[id] = nil
+    pcall(o.obj.set_field, o.obj, o.field, o.original)
+end
+
+-- While on, keeps obj's field at value. Otherwise puts the original back.
+local function keep(id, on, obj, field, value)
+    if not on or not obj then release(id) return end
+    local o = overrides[id]
+    if o and o.obj ~= obj then release(id) o = nil end
+    if not o then overrides[id] = { obj = obj, field = field, original = obj:get_field(field) } end
+    obj:set_field(field, value)
+end
+
+---------------------------------------------------------------- player
+local function resolve_player()
+    local manager = singleton("app.ObjectManager")
+    local go = manager and manager:call("getPlayer()")
+    -- While loading, this can be a destroyed object. Calls on it throw in the engine.
+    if not go or not go:call("get_Valid") then player = nil return end
+    if player and player.go == go then return end
+    player = nil
+
+    local components = go:call("get_Components")
+    if not components or not components.get_elements then return end
+    for _, c in ipairs(components:get_elements()) do
+        if is_a(c, "app.PlayerStatus") then
+            local damage = c:get_field("PlayerDamageController")
+            -- Still being set up: retry next frame.
+            if not damage or not damage:call("getHealthInfo") then return end
+            player = {
+                go = go,
+                status = c,
+                damage = damage,
+                damage_addr = damage:get_address(),
+                camera = c:get_field("PlayerCamera"),
+                movement = c:get_field("PlayerMovement"),
+                gun = c:get_field("PlayerGun"),
+                order = c:get_field("PlayerOrder"),
+                equip = c:get_field("EquipManager"),
+                inventory = c:get_field("Inventory"),
+                hand_light = c:get_field("PlayerHandLight"),
+            }
+            return
+        end
+    end
+end
+
+local function component(type_name)
+    return player.go:call("getComponent(System.Type)", sdk.typeof(type_name))
+end
+
+-- The gun in hand, or nil.
+local function current_gun()
+    local weapon = player and try_call(player.equip, "get_equipWeaponRight")
+    if weapon and is_a(weapon, "app.WeaponGun") then return weapon end
+    return nil
+end
+
+local function heal()
+    if player then player.damage:call("recoveryHealthAll", player.damage:call("get_maxHealth")) end
+end
+
+local function add_max_health(amount)
+    if player then player.damage:call("addMaxHealth", amount) end
+end
+
+local function move_to(position)
+    local transform = player.go:call("get_Transform")
+    undo_pos = transform:call("get_Position")
+    local mover = component("app.MovementController")
+    if mover then
+        mover:call("warp(via.vec3, via.Quaternion)", position, transform:call("get_Rotation"))
+    else
+        transform:call("set_Position", position)
+        -- Without warp() the character controller drags the player back.
+        local controller = component("via.physics.CharacterController")
+        if controller then controller:call("warp") end
+    end
+end
+
+local function save_position()
+    if not player then return end
+    saved_pos = player.go:call("get_Transform"):call("get_Position")
+    last_message = "Position saved"
+end
+
+local function load_position()
+    if not player or not saved_pos then return end
+    move_to(saved_pos)
+    last_message = "Position loaded"
+end
+
+local function undo_teleport()
+    if not player or not undo_pos then return end
+    move_to(undo_pos)
+    last_message = "Back at the previous position"
+end
+
+local function teleport(place)
+    if not player then return end
+    move_to(Vector3f.new(place[3], place[4], place[5]))
+    last_message = "Teleported: " .. place[1] .. ", " .. place[2]
+end
+
+---------------------------------------------------------------- hooks
+local function hook(type_name, method_name, pre, post)
+    local label = type_name:gsub("^app%.", "") .. "." .. method_name:gsub("%(.*", "")
+    local td = sdk.find_type_definition(type_name)
+    local m = td and td:get_method(method_name)
+    if not m then
+        hook_status[#hook_status + 1] = { label, false }
+        log.error("[re7_trainer] method not found: " .. label)
+        return
+    end
+    sdk.hook(m, pre, post)
+    hook_status[#hook_status + 1] = { label, true }
+end
+
+local function store_this(args)
+    thread.get_hook_storage().this = sdk.to_int64(args[2])
+end
+
+local function this_of(args) return sdk.to_managed_object(args[2]) end
+local function pass(ret) return ret end
+
+-- NOTE: a post hook that returns nil makes the game see 0, so always return.
+local FALSE, TRUE = sdk.to_ptr(0), sdk.to_ptr(1)
+local SKIP = sdk.PreHookResult.SKIP_ORIGINAL
+
+-- addDamageCore turns one hit into lost health: it sets the health once for the hit, then
+-- again if the target must not die from it. Only that first change is replaced.
+-- HealthInfo address -> how to change it.
+local hits = {}
+hook("app.DamageController", "addDamageCore", function(args)
+    local target = this_of(args)
+    local info = target and target:get_field("HealthInfo")
+    if not info then return end
+    local kind, change = target:get_field("CharType"), nil -- app.CharacterDefine.Type
+    if kind == 0 then
+        if cfg.god_mode then change = { full = true }
+        elseif cfg.damage_taken ~= 1.0 then change = { rate = cfg.damage_taken } end
+    elseif kind == 1 then
+        if cfg.one_hit_kill then change = { kill = true }
+        elseif cfg.damage_dealt ~= 1.0 then change = { rate = cfg.damage_dealt } end
+    end
+    local address = info:get_address()
+    hits[address] = change
+    thread.get_hook_storage().health = address
+end, function(ret)
+    local address = thread.get_hook_storage().health
+    if address then hits[address] = nil end
+    return ret
+end)
+
+hook("app.HealthInfo", "set_health", function(args)
+    local address = sdk.to_int64(args[2])
+    local change = hits[address]
+    if not change then return end
+    hits[address] = nil
+    local info = this_of(args)
+    local old, new = info:get_field("Health"), sdk.to_float(args[3])
+    if change.full then
+        args[3] = sdk.float_to_ptr(info:get_field("MaxHealth"))
+    elseif new < old then
+        args[3] = sdk.float_to_ptr(change.kill and 0.0 or math.max(0.0, old - (old - new) * change.rate))
+    end
+end, pass)
+
+hook("app.PlayerDamageController", "get_isEnableDamage", nil, function(ret)
+    if cfg.no_hits then return FALSE end
+    return ret
+end)
+hook("app.PlayerDamageController", "checkGuardSuccess(via.GameObject, app.Collision.AttackUserData)", nil, function(ret)
+    if cfg.auto_guard then return TRUE end
+    return ret
+end)
+
+-- Guns. Enemies and turrets use the same classes, so check who holds it.
+local function player_gun(args)
+    local gun = this_of(args)
+    return gun and gun:get_field("UserType") == 0 and gun or nil
+end
+local function store_player_gun(args) thread.get_hook_storage().mine = player_gun(args) ~= nil end
+
+for _, class in ipairs({ "app.WeaponGun", "app.CH8WeaponGun" }) do
+    hook(class, "get_isLoadNumInfinity", store_player_gun, function(ret)
+        if cfg.infinite_clip and thread.get_hook_storage().mine then return TRUE end
+        return ret
+    end)
+    hook(class, "get_isBulletStackNumInfinity", store_player_gun, function(ret)
+        if cfg.infinite_reserve and thread.get_hook_storage().mine then return TRUE end
+        return ret
+    end)
+    for _, axis in ipairs({ "get_recoilXAngle", "get_recoilYAngle" }) do
+        hook(class, axis, store_player_gun, function(ret)
+            if cfg.no_recoil and thread.get_hook_storage().mine then return sdk.float_to_ptr(0.0) end
+            return ret
+        end)
+    end
+    -- The spread is swapped for the length of the shot.
+    hook(class, "fireBullet(via.Ray, System.Boolean)", function(args)
+        local gun = cfg.no_spread and player_gun(args)
+        local param = gun and (try_call(gun, "get_weaponGunParameter") or gun:get_field("WeaponGunParameter"))
+        if not param then return end
+        local old = {}
+        for _, field in ipairs({ "Radius", "DiffusionRadius", "AimDiffusionRadius" }) do
+            old[field] = param:get_field(field)
+            param:set_field(field, 0.0001)
+        end
+        local storage = thread.get_hook_storage()
+        storage.param, storage.old = param, old
+    end, function(ret)
+        local storage = thread.get_hook_storage()
+        for field, value in pairs(storage.old or {}) do storage.param:set_field(field, value) end
+        return ret
+    end)
+end
+
+hook("app.WeaponGun", "shoot(via.Ray, System.Boolean, System.Boolean)", function(args)
+    local gun = cfg.no_clip_usage and player_gun(args)
+    if not gun then return end
+    local storage = thread.get_hook_storage()
+    storage.gun, storage.loaded = gun, gun:call("get_loadNum")
+end, function(ret)
+    local storage = thread.get_hook_storage()
+    if storage.gun and storage.gun:call("get_loadNum") < storage.loaded then
+        storage.gun:call("set_loadNum", storage.loaded)
+    end
+    return ret
+end)
+
+for _, class in ipairs({ "app.PlayerStatus", "app.CH8PlayerStatus" }) do
+    hook(class, "get_passiveReloadSpeedRate", nil, function(ret)
+        if cfg.reload_speed == 1.0 then return ret end
+        return sdk.float_to_ptr(math.max(sdk.to_float(ret), cfg.reload_speed))
+    end)
+end
+
+-- Key items leave the bag once the story is done with them. They cannot be thrown away, so
+-- keeping them would fill it up. These are supplies, whatever type the game gives them.
+local KEY_ITEM = 4 -- app.Item.ItemCategoryType
+local SUPPLIES = {
+    CylinderKey = true, -- lock pick
+    SpareKey = true,    -- corrosive
+    SaveTape = true,    -- cassette tape
+}
+hook("app.Inventory", "reduceItem(System.String, System.Int32, System.Boolean)", function(args)
+    if not cfg.infinite_items then return end
+    local id, manager = sdk.to_managed_object(args[3]), singleton("app.ItemManager")
+    local data = id and manager and manager:call("findItemData", id)
+    if data and data:get_field("Category") == KEY_ITEM and not cfg.keep_keys and not SUPPLIES[text_of(id)] then return end
+    thread.get_hook_storage().kept = true
+    return SKIP
+end, function(ret)
+    if thread.get_hook_storage().kept then return TRUE end
+    return ret
+end)
+
+-- Movement and camera.
+for _, class in ipairs({ "app.PlayerMovement", "app.CH9PlayerMovement" }) do
+    hook(class, "getMoveSpeed", nil, function(ret)
+        if cfg.move_speed == 1.0 then return ret end
+        return sdk.float_to_ptr(sdk.to_float(ret) * cfg.move_speed)
+    end)
+end
+for _, class in ipairs({ "app.PlayerMovement", "app.CH8PlayerMovement" }) do
+    hook(class, "getMoveDirectionSpeedRate", nil, function(ret)
+        if not cfg.fast_back then return ret end
+        return sdk.float_to_ptr(math.max(sdk.to_float(ret), 1.0))
+    end)
+end
+
+-- Skipped, but with the shake cleared: else the view would keep the angle it had.
+local shake_offsets = nil
+hook("app.PlayerCamera", "updateCameraShakeValue", function(args)
+    if not cfg.no_shake then return end
+    local camera = this_of(args)
+    if not shake_offsets then
+        shake_offsets = {}
+        local td = sdk.find_type_definition("app.PlayerCamera")
+        for _, name in ipairs({ "Movement", "Action", "Postural", "Damage", "Other" }) do
+            for _, part in ipairs({ "Position", "Rotation" }) do
+                shake_offsets[#shake_offsets + 1] =
+                    { td:get_field(name .. "Shake" .. part):get_offset_from_base(), part == "Rotation" and 1.0 or 0.0 }
+            end
+        end
+    end
+    for _, o in ipairs(shake_offsets) do
+        camera:write_float(o[1], 0.0)
+        camera:write_float(o[1] + 4, 0.0)
+        camera:write_float(o[1] + 8, 0.0)
+        camera:write_float(o[1] + 12, o[2])
+    end
+    return SKIP
+end, pass)
+
+-- World.
+hook("app.MapManager", "get_MapFullOpen", nil, function(ret)
+    if cfg.full_map then return TRUE end
+    return ret
+end)
+hook("app.ItemHereIcon", "calcFadeVal", nil, function(ret)
+    if cfg.item_vision then return sdk.float_to_ptr(1.0) end
+    return ret
+end)
+-- The door only counts as unlocked while the player pushes it, so saves stay as they were.
+hook("app.DoorPush", "setInteract", function(args)
+    local door = cfg.open_doors and this_of(args)
+    if door and door:get_field("IsLocked") then
+        door:set_field("IsLocked", false)
+        thread.get_hook_storage().door = door
+    end
+end, function(ret)
+    local door = thread.get_hook_storage().door
+    if door then door:set_field("IsLocked", true) end
+    return ret
+end)
+
+-- Runs every frame for everything with an AI, which also makes it the list of enemies.
+local agents = {} -- address -> { obj, go, enemy, seen }
+hook("app.AI.ThinkBase", "updateThinkOff", function(args)
+    local address = sdk.to_int64(args[2])
+    local agent = agents[address]
+    if not agent then
+        local obj = this_of(args)
+        if not obj then return end
+        -- Holding the object keeps its address from being used for another one.
+        -- Its GameObject is kept too: only that can be asked later whether it still exists.
+        agent = { obj = obj, enemy = is_a(obj, "app.EnemyThinkBase"), go = obj:call("get_GameObject") }
+        agents[address] = agent
+    end
+    agent.seen = os.clock()
+    if cfg.ai_off then
+        -- The game clears this itself once the original runs again.
+        agent.obj:set_field("IsThinkOff", true)
+        return SKIP
+    end
+end, pass)
+
+---------------------------------------------------------------- hooks for the DLC
+local BANKER, PLAYER = 1, 2 -- app.CardGameMaster.PosType
+hook("app.CardGameMaster", "calcSum", function(args)
+    local who = sdk.to_int64(args[3]) & 0xFFFFFFFF
+    thread.get_hook_storage().who = who
+    if cfg.card_reveal and who == BANKER then args[4] = FALSE end
+end, function(ret)
+    local who = thread.get_hook_storage().who
+    if who == PLAYER and cfg.card_player then return sdk.to_ptr(cfg.card_player_sum) end
+    if who == BANKER and cfg.card_banker then return sdk.to_ptr(cfg.card_banker_sum) end
+    return ret
+end)
+
+hook("app.BedRoom.BedRoomMonitoringGimick", "checkGimickState", function(args)
+    thread.get_hook_storage().gimmick = cfg.bedroom_unnoticed and this_of(args) or nil
+end, function(ret)
+    local gimmick = thread.get_hook_storage().gimmick
+    if gimmick then gimmick:call("set_isMotherCheckOK", true) end
+    return ret
+end)
+
+local giving_scrap = false -- the trainer's own buttons are not multiplied
+hook("app.PlayerJunkPartsManager", "addJunkParts", function(args)
+    if cfg.scrap_mult == 1.0 or giving_scrap then return end
+    args[3] = sdk.to_ptr(math.floor((sdk.to_int64(args[3]) & 0xFFFFFFFF) * cfg.scrap_mult))
+end, pass)
+hook("app.PlayerJunkPartsManager", "subJunkParts", function()
+    thread.get_hook_storage().free = cfg.scrap_free
+    if cfg.scrap_free then return SKIP end
+end, function(ret)
+    if thread.get_hook_storage().free then return TRUE end
+    return ret
+end)
+
+local function free_craft(ret)
+    if cfg.craft_free then return FALSE end -- a price of 0
+    return ret
+end
+hook("app.CraftItemManager", "getItemPrice", nil, free_craft)
+hook("app.CraftSkillManager", "getCraftCost(app.WeaponProperties.CustomizeWeaponType)", nil, free_craft)
+hook("app.CraftSkillManager", "getCraftCost(app.SkillProperties.SkillType)", nil, free_craft)
+hook("app.CraftSkillManager", "getCraftCostCrusher", nil, free_craft)
+
+hook("app.Crusher", "update", function(args)
+    if cfg.crusher_speed == 1.0 then return end
+    local storage = thread.get_hook_storage()
+    storage.crusher = this_of(args)
+    storage.before = storage.crusher:get_field("ProductionTimer")
+end, function(ret)
+    local storage = thread.get_hook_storage()
+    if storage.crusher then
+        local now = storage.crusher:get_field("ProductionTimer")
+        local step = now - storage.before
+        -- It drops when a batch is done: leave that frame alone.
+        if step > 0 then storage.crusher:set_field("ProductionTimer", now + step * (cfg.crusher_speed - 1.0)) end
+    end
+    return ret
+end)
+
+hook("app.CH8GameManager", "updateTimeLeft", function()
+    if cfg.hero_air then return SKIP end
+end, pass)
+-- One more before, one fewer after: the game's own code does the rest of the work.
+hook("app.CH8PlayerThrowable", "reduceItem", function(args)
+    local item = cfg.hero_grenades and this_of(args):get_field("Item")
+    if item then item:set_field("ItemStackNum", item:get_field("ItemStackNum") + 1) end
+end, pass)
+hook("app.CH8WeaponThrowable", "onStartThrow", function(args)
+    if cfg.hero_throw == 1.0 then return end
+    local storage = thread.get_hook_storage()
+    storage.weapon = this_of(args)
+    storage.rate = storage.weapon:get_field("_throwSpeedRate")
+    storage.weapon:set_field("_throwSpeedRate", storage.rate * cfg.hero_throw)
+end, function(ret)
+    local storage = thread.get_hook_storage()
+    if storage.weapon then storage.weapon:set_field("_throwSpeedRate", storage.rate) end
+    return ret
+end)
+
+local function finish_course()
+    local master = singleton("app.BirthdayGameMaster")
+    if master then master:call("notifyGameClear") end
+end
+hook("app.BirthdayGameMaster", "notifyGameStart", nil, function(ret)
+    if cfg.jack_finish then queue(finish_course) end
+    return ret
+end)
+hook("app.BirthdayTimer", "addBonusTime", function(args)
+    if cfg.jack_bonus_mult ~= 1.0 then
+        args[3] = sdk.float_to_ptr(sdk.to_float(args[3]) * cfg.jack_bonus_mult)
+    end
+end, pass)
+local HOUR = 35990000000 -- 59:59 in ticks of 100 ns
+hook("app.BirthdayTimer", "update", function(args)
+    local timer = this_of(args)
+    -- Without a running bonus there is nothing to put back.
+    if not timer:get_field("BonusStop") then overrides["bonus time"] = nil return end
+    keep("bonus time", cfg.jack_bonus_infinite, timer, "CurrentBonusTime", HOUR)
+end, pass)
+hook("app.BirthdayBlasterManager", "update", function(args)
+    local timer = cfg.jack_blaster and this_of(args):get_field("BlasterTimer")
+    if not timer then return end
+    local storage = thread.get_hook_storage()
+    storage.timer, storage.value = timer, timer:get_field("TimerSec")
+end, function(ret)
+    local storage = thread.get_hook_storage()
+    -- Larger steps are the timer being started or reset.
+    if storage.timer and math.abs(storage.timer:get_field("TimerSec") - storage.value) < 0.5 then
+        storage.timer:set_field("TimerSec", storage.value)
+    end
+    return ret
+end)
+hook("app.SatietyLevelControl", "addSatietyLevel", function(args)
+    if cfg.jack_satiety_full then
+        args[3] = sdk.float_to_ptr(this_of(args):get_field("TargetSatietyLevel"))
+    elseif cfg.jack_satiety_mult ~= 1.0 then
+        args[3] = sdk.float_to_ptr(sdk.to_float(args[3]) * cfg.jack_satiety_mult)
+    end
+end, pass)
+
+---------------------------------------------------------------- kept up every frame
+local function current_scene()
+    return sdk.find_type_definition("via.SceneManager"):get_method("get_CurrentScene"):call(nil)
+end
+
+local function update_player()
+    local movement, camera = player and player.movement, player and player.camera
+    keep("accel", cfg.fast_accel, movement, "_AccelSec", 0.0)
+    keep("deccel", cfg.fast_accel, movement, "_DeccelSec", 0.0)
+    local param = cfg.aim_assist and camera and camera:get_field("PlayerCameraParameter")
+    keep("aim assist", cfg.aim_assist, param and param:get_field("AimAssist"), "ScreenThreshold", 1000.0)
+    if cfg.no_forbid and player and player.order then
+        for _, what in ipairs({ "Jog", "Crouch", "UpperAction", "Guard", "OpenQuickSlot" }) do
+            player.order:set_field("Is" .. what .. "Forbidden", false)
+        end
+    end
+    if cfg.game_speed ~= 1.0 or game_speed_applied then
+        local scene = current_scene()
+        if scene then
+            scene:call("set_TimeScale", cfg.game_speed)
+            game_speed_applied = cfg.game_speed ~= 1.0
+        end
+    end
+end
+
+local light = nil -- { obj, power, color } of the changed flashlight
+local function restore_light()
+    if not light then return end
+    try_call(light.obj, "set_Intensity", light.power)
+    try_call(light.obj, "set_Color", light.color)
+    light = nil
+end
+local function update_light()
+    local control = cfg.light and player and player.hand_light and player.hand_light:get_field("HandLightPowerController")
+    local obj = control and control:get_field("_Light")
+    if light and light.obj ~= obj then restore_light() end
+    if not obj then return end
+    if not light then light = { obj = obj, power = obj:call("get_Intensity"), color = obj:call("get_Color") } end
+    obj:call("set_Intensity", light.power * cfg.light_power)
+    obj:call("set_Color", Vector3f.new(cfg.light_r, cfg.light_g, cfg.light_b))
+end
+
+-- The psychostimulants' effect. Its clock counts up, so 0 is a fresh dose.
+local vision_on = false
+local function update_vision()
+    local manager = (cfg.item_vision or vision_on) and singleton("app.GameManager")
+    if not manager then return end
+    keep("vision range", cfg.item_vision, manager, "MegusuriRangeSq", 100000.0)
+    if cfg.item_vision then
+        if not player then return end
+        if not manager:get_field("IsMegusuriOn") then manager:call("megusuriStart", false, 0.0) end
+        manager:set_field("MegusuriTime", 0.0)
+        vision_on = true
+    else
+        manager:call("megusuriEndRequest", false)
+        vision_on = false
+    end
+end
+
+local lit = {} -- address -> { obj, icon, near, far }: interactables seen from afar
+local function restore_highlight()
+    for _, l in pairs(lit) do
+        pcall(l.obj.set_field, l.obj, "CameraInDistMaxSq", l.near)
+        if l.icon then pcall(l.icon.set_field, l.icon, "FarCameraInDistSq", l.far) end
+    end
+    lit = {}
+end
+local function update_highlight()
+    if not cfg.highlight or not player then
+        if next(lit) then restore_highlight() end
+        return
+    end
+    local manager, found = singleton("app.InteractManager"), {}
+    each(manager and manager:get_field("ListObj"), function(obj)
+        local address = obj:get_address()
+        local l = lit[address]
+        if not l then
+            local icon = obj:get_field("FarIconDisp")
+            l = { obj = obj, icon = icon, near = obj:get_field("CameraInDistMaxSq"),
+                far = icon and icon:get_field("FarCameraInDistSq") }
+            obj:set_field("CameraInDistMaxSq", l.near * 1000000.0)
+            if icon then icon:set_field("FarCameraInDistSq", l.far * 1000000.0) end
+        end
+        found[address] = l
+        lit[address] = nil
+    end)
+    restore_highlight() -- what the game no longer lists
+    lit = found
+end
+
+local function update_dlc()
+    local cards = cfg.card_exchange and singleton("app.CardGameManager")
+    local master = cards and cards:get_field("NowMaster")
+    if master then master:set_field("IsCardExchangeRequested", true) end
+end
+
+---------------------------------------------------------------- one-off actions
+local function set_clip(change)
+    local gun = current_gun()
+    if not gun then last_message = "No gun in hand" return end
+    gun:call("set_loadNum", change and gun:call("get_loadNum") + change or gun:call("get_maxLoadNum"))
+end
+
+local function set_game_field(field, value, message)
+    local manager = singleton("app.GameManager")
+    if not manager then return end
+    manager:set_field(field, value)
+    last_message = message
+end
+
+local function set_difficulty(value)
+    local manager = singleton("app.GameManager")
+    if manager then manager:call("set_gameDifficulty", value) end
+end
+
+local function set_inventory_size(level)
+    if player and player.inventory then player.inventory:call("setExtendLv", level) end
+end
+
+local function add_scrap(amount)
+    local manager = singleton("app.PlayerJunkPartsManager")
+    if not manager then return end
+    giving_scrap = true
+    local ok, err = pcall(manager.call, manager, "addJunkParts", amount)
+    giving_scrap = false
+    if not ok then error(err, 0) end
+end
+
+local function call_marguerite()
+    local manager = singleton("app.BedRoom.BedRoomManager")
+    local timer = manager and manager:get_field("MotherReturnTimer")
+    if not timer then return end
+    timer:call("set_isSet", true)
+    timer:call("forceOver")
+end
+
+-- Changes to a gun's parameters last until the game is closed: address -> { obj, original values }.
+local tuned = {}
+local GUN_FIELDS = { "MaxLoadNum", "DiffusionNum", "Range" }
+local function gun_param()
+    local gun = current_gun()
+    return gun and (try_call(gun, "get_weaponGunParameter") or gun:get_field("WeaponGunParameter"))
+end
+local function tune_gun(field, value)
+    local param = gun_param()
+    if not param then return end
+    local address = param:get_address()
+    if not tuned[address] then
+        tuned[address] = { obj = param, old = {} }
+        for _, f in ipairs(GUN_FIELDS) do tuned[address].old[f] = param:get_field(f) end
+    end
+    param:set_field(field, value)
+end
+local function reset_guns()
+    for _, t in pairs(tuned) do
+        for field, value in pairs(t.old) do pcall(t.obj.set_field, t.obj, field, value) end
+    end
+    tuned = {}
+end
+
+---------------------------------------------------------------- items
+-- app.Item.ItemCategoryType, in the order of the menu. Files (5) and maps (6) are left out.
+local CATEGORIES = {
+    { 2, "Ammo" }, { 3, "Medicine" }, { 1, "Weapons" }, { 8, "Throwables" }, { 7, "Materials" },
+    { 0, "Other" }, { 9, "Usable key items" }, { 10, "Discardable key items" }, { 4, "Key items" }, { 11, "Supply boxes" },
+}
+local catalog = nil -- category -> { { id, name }, ... }
+local item_names = {}
+
+local function item_name(id, data)
+    if not item_names[id] then
+        local get_message = sdk.find_type_definition("via.gui.message"):get_method("get(System.Guid)")
+        local ok, name = pcall(function() return get_message:call(nil, data:get_field("NameMsg")) end)
+        name = ok and text_of(name)
+        if not name or name == "" then return id end
+        item_names[id] = name:gsub("<[^>]*>", ""):gsub("%s+", " ")
+    end
+    return item_names[id]
+end
+
+local function build_catalog()
+    local manager = singleton("app.ItemManager")
+    if not manager then return end
+    local found, uses = {}, {}
+    -- Not from the enum app.ItemID: that one lacks the tapes and many keys.
+    local seen = {}
+    each(manager:get_field("_ItemSettings"), function(settings)
+        each(settings:get_field("_Settings"), function(data)
+            local id, list = text_of(data:get_field("ItemDataID")), data:get_field("Category")
+            if id and id ~= "" and id ~= "NoName" and not seen[id] then
+                seen[id] = true
+                local name = item_name(id, data)
+                found[list] = found[list] or {}
+                table.insert(found[list], { id = id, name = name })
+                uses[name] = (uses[name] or 0) + 1
+            end
+        end)
+    end)
+    if not next(found) then return end
+    for _, list in pairs(found) do
+        for _, e in ipairs(list) do
+            e.label = (uses[e.name] > 1 and e.name ~= e.id) and e.name .. " [" .. e.id .. "]" or e.name
+        end
+        table.sort(list, function(a, b) return a.label < b.label end)
+    end
+    catalog = found
+end
+
+local function add_item(entry, count)
+    local box = player and player.inventory and player.inventory:call("get_ItemBoxData")
+    if not box then last_message = "Load a save first" return end
+    local id = sdk.create_managed_string(entry.id)
+    if box:call("isCanAddItem", id, count) and box:call("addItem", id, count, nil) then
+        last_message = string.format("%s x%d is in the item box", entry.name, count)
+    else
+        last_message = "The item box does not take that"
+    end
+end
+
+---------------------------------------------------------------- snapshot for the UI
+local function refresh_view()
+    local v = { items = {}, box = {} }
+    if player then
+        v.health, v.max_health = player.damage:call("get_health"), player.damage:call("get_maxHealth")
+        v.position = player.go:call("get_Transform"):call("get_Position")
+        local gun = current_gun()
+        if gun then
+            v.loaded, v.capacity = gun:call("get_loadNum"), gun:call("get_maxLoadNum")
+            local param = gun_param()
+            v.gun = {}
+            for _, f in ipairs(GUN_FIELDS) do v.gun[f] = param and param:get_field(f) end
+        end
+        if player.inventory then
+            v.size = player.inventory:call("get_ExtendLv")
+            each(player.inventory:call("get_ItemList"), function(e)
+                local item = is_a(e, "app.Item") and e or e:get_field("ItemBehavior")
+                local data = item and item:call("get_ItemData")
+                if not data then return end
+                local id = text_of(item:get_field("ItemDataID")) or "?"
+                v.items[#v.items + 1] = { obj = item, name = item_name(id, data),
+                    count = item:call("getStackNum"), max = item:call("getMaxStackNum") }
+            end)
+            local box, manager = player.inventory:call("get_ItemBoxData"), singleton("app.ItemManager")
+            each(box and box:call("get_Items"), function(e)
+                local id = text_of(e:get_field("ItemDataID"))
+                local data = id and manager and manager:call("findItemData", sdk.create_managed_string(id))
+                if not data then return end
+                v.box[#v.box + 1] = { obj = e, name = item_name(id, data), count = e:get_field("Num"),
+                    max = data:get_field("MaxStackNum") }
+            end)
+        end
+        if not catalog then build_catalog() end
+    end
+    local manager = singleton("app.GameManager")
+    if manager then
+        v.difficulty = manager:get_field("GameDifficulty")
+        v.play_time = manager:get_field("LastSavePlayTime")
+        v.restarts = manager:get_field("RestartCount")
+    end
+    local scrap = singleton("app.PlayerJunkPartsManager")
+    v.scrap = scrap and scrap:call("get_CurrentJunkPartsCount")
+    v.cards = singleton("app.CardGameManager") ~= nil
+    v.bedroom = singleton("app.BedRoom.BedRoomManager") ~= nil
+    v.hero = singleton("app.CH8GameManager") ~= nil
+    v.birthday = singleton("app.BirthdayGameMaster") ~= nil
+    view = v
+end
+
+---------------------------------------------------------------- ESP and aimbot
+local AIM_POINTS = { "Head", "Body", "Closest to crosshair" }
+local HEAD_JOINTS = { "head", "head_0", "neck_1", "neck_0", "neck" }
+local BODY_JOINTS = { "spine_2", "spine_1", "chest", "spine_0", "spine", "hips", "hip", "cog" }
+
+-- By the em#### code that starts the object's name. Taken from what the enemy's classes do in
+-- the game's code, noted here; the rest show their code.
+local ENEMY_NAMES = {
+    ["2000"] = "Mia",             -- the axe fight, Chapter1Battle4
+    ["3000"] = "Jack",            -- corpse bags, garage, "WithFather"
+    ["3001"] = "Jack",            -- the same moves in a DLC
+    ["3002"] = "Jack",            -- 3102 calls its order "JackOrder"
+    ["3090"] = "Jack",            -- eats in Jack's 55th Birthday
+    ["3100"] = "Marguerite",      -- patrols, sends insects
+    ["3101"] = "Marguerite",      -- the same in a DLC
+    ["3102"] = "Marguerite",      -- hunts together with 3002
+    ["3600"] = "Marguerite",      -- mutated: wall crawling, "MotherHolePoint"
+    ["4000"] = "Molded",
+    ["4090"] = "Molded",
+    ["4100"] = "Quick Molded",    -- on all fours, walls
+    ["4200"] = "Fat Molded",      -- vomits
+    ["4400"] = "Mama Molded",     -- shoots and lays young
+    ["4450"] = "Little Crawler",  -- those young, exploding
+    ["4460"] = "Little Crawler",
+    ["4500"] = "Lucas",           -- mutated: core, spit beam, blade
+    ["5400"] = "Flying insect",   -- hovers, stings
+    ["5510"] = "Insect nest",     -- does nothing but make insects
+    ["5520"] = "Insect swarm",    -- "FollowBug"
+    ["5540"] = "Insects",
+    ["5552"] = "Insects",
+    ["5700"] = "Flying insect",   -- the same again in End of Zoe
+    ["5800"] = "Insect nest",
+    ["5850"] = "Insect swarm",
+    ["5901"] = "Insects",
+    ["6400"] = "Swamp Man",       -- the last fight of chapter 9-4, insects in the head
+    ["6800"] = "Zoe",             -- carried to "JoeHouse"
+    ["7500"] = "Alligator",       -- dives, pounces
+    ["7700"] = "Molded",
+    ["7800"] = "Quick Molded",
+    ["7900"] = "Fat Molded",
+    ["8000"] = "Jack",            -- scissors and chainsaw
+    ["8001"] = "Jack",            -- the same in a DLC
+    ["8100"] = "Jack",            -- mutated: "processJackFinish"
+    ["8900"] = "Eveline",         -- last boss: face and tentacles
+    ["8910"] = "Eveline",
+    ["8940"] = "Eveline",
+    ["8950"] = "Eveline",         -- "LastBossMode"
+    ["9800"] = "Molded",          -- "MoldedEm9800", in 21
+}
+
+local targets = {}      -- living enemies: { key, go, transform, damage, name, head, body }
+local aim_target = nil  -- the entry of targets the aimbot is following
+local last_aim = 0
+local esp_view = nil    -- snapshot for drawing: { fov, enemies }
+local frozen = {}       -- enemy GameObjects whose time was stopped
+local cast_ray, cast_query, cast_result, bullet_filter, damage_filter
+local trigger = nil     -- while the triggerbot is on an enemy: { pressed, since }
+
+-- Enemies do not share one skeleton, so look for the usual names, then fall back to
+-- the points the game's own aim assist uses.
+local function find_joints(target, actions)
+    local by_name = {}
+    local joints = target.transform:call("get_Joints")
+    if not joints then return end
+    for _, joint in ipairs(joints:get_elements()) do
+        local name = joint:call("get_Name")
+        if name then by_name[name:lower()] = joint end
+    end
+    local function first(names)
+        for _, name in ipairs(names) do
+            if by_name[name] then return by_name[name] end
+        end
+    end
+    local assist = nil
+    local controller = actions and actions:get_field("enemyAimAssistController")
+    each(controller and controller:get_field("Units"), function(unit)
+        assist = assist or unit:get_field("joint")
+    end)
+    target.head = first(HEAD_JOINTS) or assist
+    target.body = first(BODY_JOINTS) or assist
+end
+
+local function unfreeze_all()
+    for go in pairs(frozen) do
+        if try_call(go, "get_Valid") then try_call(go, "set_TimeScale", 1.0) end
+    end
+    frozen = {}
+end
+
+local function refresh_targets()
+    local now, old, list, still_active = os.clock(), {}, {}, false
+    for _, t in ipairs(targets) do old[t.key] = t end
+    if not freeze_enemies and next(frozen) then unfreeze_all() end
+    for key, agent in pairs(agents) do
+        local go = agent.enemy and agent.go
+        local valid = go and go:call("get_Valid")
+        -- A frozen or paused enemy stops thinking, so only what is gone is dropped at once.
+        if not valid and now - agent.seen > 1.0 then
+            agents[key] = nil
+        elseif valid then
+            if freeze_enemies and not frozen[go] then
+                go:call("set_TimeScale", 0.0)
+                frozen[go] = true
+            end
+            local t = old[key]
+            if not t then
+                local status = agent.obj:get_field("<status>k__BackingField")
+                local damage = status and status:get_field("<enemyDamageController>k__BackingField")
+                if damage then
+                    local name = go:call("get_Name") or ""
+                    t = { key = key, go = go, transform = go:call("get_Transform"), damage = damage,
+                        actions = status:get_field("<enemyActionController>k__BackingField"),
+                        name = ENEMY_NAMES[name:match("^[eE]m(%d%d%d%d)")] or name }
+                end
+            end
+            -- Enemies the game has put aside do not think and are not drawn.
+            if t and go:call("get_Draw") and not t.damage:call("get_isDead") then
+                if not t.head and not t.body then find_joints(t, t.actions) end
+                list[#list + 1] = t
+                still_active = still_active or t == aim_target
+            end
+        end
+    end
+    targets = list
+    if not still_active then aim_target = nil end
+end
+
+local function is_alive(t)
+    return t.go:call("get_Valid") and not t.damage:call("get_isDead")
+end
+
+local function target_points(t)
+    local root = t.transform:call("get_Position")
+    local head = t.head and t.head:call("get_Position")
+    local body = t.body and t.body:call("get_Position")
+    local fallback = Vector3f.new(root.x, root.y + 1.0, root.z)
+    return head or body or fallback, body or head or fallback, root
+end
+
+-- Position and axes of the camera. Cameras look along their negative Z axis.
+local function camera_pose()
+    local camera = sdk.get_primary_camera()
+    if not camera then return nil end
+    local m = camera:call("get_WorldMatrix")
+    return Vector3f.new(m[3].x, m[3].y, m[3].z), Vector3f.new(-m[2].x, -m[2].y, -m[2].z), camera
+end
+
+-- A ray like the ones of the game's aim assist.
+-- Calls visit(object, its root transform, index) for everything the ray hits except the
+-- player, nearest first, until it returns something other than nil.
+local function cast(from, to, filter, visit)
+    cast_query:call("set_FilterInfo", filter)
+    cast_query:call("setRay(via.vec3, via.vec3)", from, to)
+    cast_result:call("clear")
+    cast_ray:call(nil, cast_query, cast_result)
+    local own = player.go:call("get_Transform")
+    for i = 0, math.min(cast_result:call("get_NumContactPoints"), 16) - 1 do
+        local collidable = cast_result:call("getContactCollidable", i)
+        local hit = collidable and collidable:call("get_GameObject")
+        local transform = hit and hit:call("get_Transform")
+        local root = transform and transform:call("get_Root")
+        if hit and hit ~= player.go and root ~= own then
+            local result = visit(hit, root, i)
+            if result ~= nil then return result end
+        end
+    end
+    return nil
+end
+
+local function prepare_cast()
+    if cast_ray then return end
+    bullet_filter = static_value("app.Collision.CollisionSystem.Filter", "EffectCheckBullet")
+    damage_filter = static_value("app.Collision.CollisionSystem.Filter", "DamageCheckDefault")
+    cast_result = sdk.create_instance("via.physics.CastRayResult"):add_ref()
+    cast_query = sdk.create_instance("via.physics.CastRayQuery"):add_ref()
+    cast_query:call("clearOptions")
+    cast_query:call("enableAllHits")
+    cast_query:call("enableNearSort")
+    cast_ray = sdk.find_type_definition("via.physics.System")
+        :get_method("castRay(via.physics.CastRayQuery, via.physics.CastRayResult)")
+end
+
+local function can_see(from, to, t)
+    prepare_cast()
+    -- The first thing that is not the player decides.
+    return cast(from, to, bullet_filter, function(hit, root)
+        return hit == t.go or root == t.transform
+    end) ~= false
+end
+
+-- Rays are not free, so each enemy is checked ten times a second.
+local function update_visible(t, from, to)
+    local now = os.clock()
+    if t.visible == nil or now >= t.next_check then
+        t.visible = can_see(from, to, t)
+        t.next_check = now + 0.1
+    end
+    return t.visible
+end
+
+local function wrap_degrees(a) return (a + 180.0) % 360.0 - 180.0 end
+
+-- Turn needed to look from the camera at a point, in degrees: yaw (left is positive),
+-- pitch (up is positive) and the angle between the point and the crosshair.
+local function angles_to(from, forward, to)
+    local x, y, z = to.x - from.x, to.y - from.y, to.z - from.z
+    local length = math.sqrt(x * x + y * y + z * z)
+    if length < 0.01 then return nil end
+    x, y, z = x / length, y / length, z / length
+    local function clamp(v) return math.max(-1.0, math.min(1.0, v)) end
+    local yaw = math.deg(math.atan(-x, -z) - math.atan(-forward.x, -forward.z))
+    local pitch = math.deg(math.asin(clamp(y)) - math.asin(clamp(forward.y)))
+    local off = math.deg(math.acos(clamp(x * forward.x + y * forward.y + z * forward.z)))
+    return wrap_degrees(yaw), pitch, off
+end
+
+-- Scripted events, or the game moving the camera itself.
+local function in_cutscene()
+    if try_call(player.status, "get_isEventActionActive") or try_call(player.status, "get_isGameEventActive") then
+        return true
+    end
+    -- app.PlayerCamera.CameraTypeEnum: FullAnimation, InterpRotation2FullAnim
+    local kind = player.camera and player.camera:get_field("CameraType")
+    return kind == 6 or kind == 7
+end
+
+local function aim_at(t, from, forward, max_angle)
+    if not is_alive(t) then return nil end
+    local head, body = target_points(t)
+    local point = cfg.aim_point == 2 and body or head
+    local yaw, pitch, off = angles_to(from, forward, point)
+    if cfg.aim_point == 3 then
+        local yaw2, pitch2, off2 = angles_to(from, forward, body)
+        if off2 and (not off or off2 < off) then point, yaw, pitch, off = body, yaw2, pitch2, off2 end
+    end
+    if not off or off > max_angle then return nil end
+    if cfg.aim_visible and not update_visible(t, from, point) then return nil end
+    return { yaw = yaw, pitch = pitch, off = off }
+end
+
+-- lateUpdate adds these two fields, in degrees, to the player's own camera input and
+-- then clears them, so the game's limits and state stay correct. They are assigned, not
+-- added to, because nothing clears them while the game is paused. Negative is up: recoil
+-- goes through addVerticalRotation, which subtracts.
+local function update_aimbot()
+    local now = os.clock()
+    local dt = math.min(now - last_aim, 0.1)
+    last_aim = now
+    local view_camera = cfg.aimbot and player and player.camera
+    if not view_camera or (not cfg.aim_always and not view_camera:call("get_isGunAim"))
+        or in_cutscene() then
+        aim_target = nil
+        return
+    end
+    local from, forward = camera_pose()
+    if not from then return end
+
+    -- Stay on the current enemy until it dies, hides or leaves the area.
+    local aim = aim_target and aim_at(aim_target, from, forward, cfg.aim_fov * 1.25)
+    if not aim then
+        aim_target = nil
+        for _, t in ipairs(targets) do
+            local found = aim_at(t, from, forward, cfg.aim_fov)
+            if found and (not aim or found.off < aim.off) then aim, aim_target = found, t end
+        end
+    end
+    if not aim then return end
+    local share = cfg.aim_smooth <= 0 and 1.0 or 1.0 - math.exp(-dt * 30.0 / cfg.aim_smooth)
+    view_camera:set_field("AdditionalHorizontalRotation", aim.yaw * share)
+    view_camera:set_field("AdditionalVerticalRotation", -aim.pitch * share)
+end
+
+-- The living enemy under the crosshair, found like PlayerCamera.checkAimAtEnemy does: the
+-- bullet filter only stops at the world, enemies' hit areas need the damage filter.
+local function enemy_under_crosshair()
+    local from, forward = camera_pose()
+    if not from then return nil end
+    prepare_cast()
+    local to = Vector3f.new(from.x + forward.x * 100.0, from.y + forward.y * 100.0, from.z + forward.z * 100.0)
+    local point
+    local target = cast(from, to, damage_filter, function(hit, root, i)
+        for _, t in ipairs(targets) do
+            if (hit == t.go or root == t.transform) and is_alive(t) then
+                point = cast_result:call("getContactPoint", i):get_field("Position")
+                return t
+            end
+        end
+    end)
+    return target and can_see(from, point, target) and target or nil
+end
+
+-- Decides whether the fire button counts as pressed this frame; the hook below does the
+-- pressing. The button is let go between shots, for the guns that need that.
+local function update_triggerbot()
+    local old = trigger
+    trigger = nil
+    if not cfg.triggerbot or not player or not player.camera then return end
+    local aiming = player.camera:call("get_isGunAim")
+    if (not aiming and not cfg.trigger_always) or in_cutscene() then return end
+    -- An empty gun would only click. Without a gun, the button would swing the knife.
+    local gun = current_gun()
+    if not gun or (gun:call("get_loadNum") < 1 and not gun:call("get_isLoadNumInfinity")) then return end
+    if not enemy_under_crosshair() then return end
+    local now = os.clock()
+    if not old then
+        trigger = { pressed = true, since = now }
+    elseif now - old.since >= 0.05 then
+        trigger = { pressed = not old.pressed, since = now }
+    else
+        trigger = old
+    end
+end
+
+for _, command in ipairs({ "checkAttackRightCommand", "checkAttackRightOnCommand" }) do
+    hook("app.PlayerGun", command, nil, function(ret)
+        if trigger and trigger.pressed then return TRUE end
+        return ret
+    end)
+end
+
+local function update_visibility()
+    if not cfg.esp or not player then return end
+    local from = camera_pose()
+    if not from then return end
+    for _, t in ipairs(targets) do
+        if is_alive(t) then
+            local head, body, root = target_points(t)
+            local x, y, z = root.x - from.x, root.y - from.y, root.z - from.z
+            if x * x + y * y + z * z <= cfg.esp_distance * cfg.esp_distance then
+                update_visible(t, from, cfg.aim_point == 2 and body or head)
+            end
+        end
+    end
+end
+
+local function update_esp()
+    if not player or not (cfg.esp or (cfg.aimbot and cfg.aim_circle)) or in_cutscene() then
+        esp_view = nil
+        return
+    end
+    local from, _, camera = camera_pose()
+    if not from then esp_view = nil return end
+    local v = { fov = camera:call("get_FOV"), enemies = {} }
+    for _, t in ipairs(cfg.esp and targets or {}) do
+        if is_alive(t) then
+            local head, _, root = target_points(t)
+            local x, y, z = root.x - from.x, root.y - from.y, root.z - from.z
+            local distance = math.sqrt(x * x + y * y + z * z)
+            if distance <= cfg.esp_distance then
+                v.enemies[#v.enemies + 1] = {
+                    -- At least 0.6 m tall, for anything lying down or on all fours.
+                    top = Vector3f.new(root.x, math.max(head.y + 0.2, root.y + 0.6), root.z),
+                    bottom = root,
+                    name = t.name,
+                    distance = distance,
+                    health = t.damage:call("get_health"),
+                    max_health = t.damage:call("get_maxHealth"),
+                    visible = t.visible,
+                    aimed = t == aim_target,
+                }
+            end
+        end
+    end
+    esp_view = v
+end
+
+local WHITE, BLACK = 0xFFFFFFFF, 0xC0000000 -- colours are 0xAABBGGRR
+local VISIBLE, HIDDEN, AIMED = 0xFF40FF40, 0xFF4060FF, 0xFF00FFFF
+
+local function draw_enemy(e, screen)
+    local top, bottom = draw.world_to_screen(e.top), draw.world_to_screen(e.bottom)
+    if not top or not bottom then return end -- behind the camera
+    local height = math.max(bottom.y - top.y, 4.0)
+    local width = height * 0.5
+    local left = (top.x + bottom.x - width) * 0.5
+    local color = e.aimed and AIMED or e.visible and VISIBLE or HIDDEN
+    if cfg.esp_box then draw.outline_rect(left, top.y, width, height, color) end
+    if cfg.esp_line then draw.line(screen.x * 0.5, screen.y, bottom.x, bottom.y, color) end
+    if cfg.esp_health and e.max_health > 0 then
+        local share = math.max(0.0, math.min(1.0, e.health / e.max_health))
+        draw.filled_rect(left - 7, top.y, 4, height, BLACK)
+        draw.filled_rect(left - 7, top.y + height * (1.0 - share), 4, height * share, VISIBLE)
+    end
+    local label = {}
+    if cfg.esp_name then label[1] = string.format("%s  %.0f m", e.name, e.distance) end
+    if cfg.esp_health then label[#label + 1] = string.format("%.0f / %.0f", e.health, e.max_health) end
+    if #label > 0 then draw.text(table.concat(label, "  "), left, bottom.y + 2, WHITE) end
+end
+
+local function draw_esp()
+    local v = esp_view
+    if not v then return end
+    local screen = imgui.get_display_size()
+    for _, e in ipairs(v.enemies) do draw_enemy(e, screen) end
+    if cfg.aimbot and cfg.aim_circle and v.fov and v.fov > 0 then
+        local radius = math.tan(math.rad(cfg.aim_fov)) / math.tan(math.rad(v.fov * 0.5)) * screen.y * 0.5
+        draw.outline_circle(screen.x * 0.5, screen.y * 0.5, radius, 0x80FFFFFF, 64)
+    end
+end
+
+-- An error that is not a Lua error was raised inside the engine, which may be left in a bad
+-- state. Repeating it every frame can crash the game, so stop at the first one.
+local targeting_stopped, failures = false, {}
+local function targeting(what, fn)
+    if targeting_stopped then return end
+    local ok, err = pcall(fn)
+    if ok then failures[what] = 0 return end
+    failures[what] = (failures[what] or 0) + 1
+    last_error = what .. ": " .. tostring(err)
+    log.error("[re7_trainer] " .. last_error)
+    if failures[what] >= 10 or tostring(err):find("(...)", 1, true) then
+        targeting_stopped, targets, aim_target, esp_view, trigger = true, {}, nil, nil, nil
+        log.error("[re7_trainer] ESP, aimbot and triggerbot stopped")
+    end
+end
+
+-- Taken after the animations, so the boxes sit on this frame's pose.
+re.on_application_entry("BeginRendering", function() targeting("esp", update_esp) end)
+re.on_frame(function() targeting("esp drawing", draw_esp) end)
+
+re.on_pre_application_entry("UpdateBehavior", function()
+    guarded("player", resolve_player)
+    guarded("player options", update_player)
+    guarded("flashlight", update_light)
+    guarded("dlc", update_dlc)
+
+    local now = os.clock()
+    if now >= next_slow_tick then
+        next_slow_tick = now + 0.25
+        guarded("item vision", update_vision)
+        guarded("highlight", update_highlight)
+        targeting("targets", refresh_targets)
+        if reframework:is_drawing_ui() then guarded("view", refresh_view) end
+    end
+
+    targeting("aimbot", update_aimbot)
+    targeting("triggerbot", update_triggerbot)
+    targeting("visibility", update_visibility)
+
+    if #jobs > 0 then
+        local pending = jobs
+        jobs = {}
+        for _, job in ipairs(pending) do guarded("action", job) end
+        next_slow_tick = 0
+    end
+end)
+
+re.on_script_reset(function()
+    pcall(unfreeze_all)
+    pcall(restore_highlight)
+    pcall(restore_light)
+    pcall(reset_guns)
+    for id in pairs(overrides) do release(id) end
+    if vision_on then
+        pcall(function() singleton("app.GameManager"):call("megusuriEndRequest", false) end)
+    end
+    if game_speed_applied then
+        pcall(function() current_scene():call("set_TimeScale", 1.0) end)
+    end
+end)
+
+---------------------------------------------------------------- hotkeys
+local ACTIONS = {
+    { "god_mode",       "God mode" },
+    { "infinite_clip",  "No reload" },
+    { "infinite_items", "Unlimited items" },
+    { "one_hit_kill",   "One-hit kills" },
+    { "ai_off",         "Enemy AI off" },
+    { "freeze_enemies", "Freeze enemies", function()
+        freeze_enemies = not freeze_enemies
+        last_message = "Freeze enemies: " .. (freeze_enemies and "ON" or "OFF")
+    end },
+    { "heal",           "Heal",          function() queue(heal) end },
+    { "save_pos",       "Save position", function() queue(save_position) end },
+    { "load_pos",       "Load position", function() queue(load_position) end },
+    { "undo_pos",       "Undo teleport", function() queue(undo_teleport) end },
+    { "item_vision",    "Item vision" },
+    { "esp",            "ESP" },
+    { "aimbot",         "Aimbot" },
+    { "triggerbot",     "Triggerbot" },
+}
+
+local held, rebinding = {}, nil
+
+local function key_name(vk)
+    if vk >= 0x60 and vk <= 0x69 then return "Numpad " .. (vk - 0x60) end
+    local pad = { [0x6A] = "*", [0x6B] = "+", [0x6D] = "-", [0x6E] = ".", [0x6F] = "/" }
+    if pad[vk] then return "Numpad " .. pad[vk] end
+    if vk >= 0x70 and vk <= 0x87 then return "F" .. (vk - 0x6F) end
+    if (vk >= 0x30 and vk <= 0x39) or (vk >= 0x41 and vk <= 0x5A) then return string.char(vk) end
+    return string.format("Key 0x%02X", vk)
+end
+
+re.on_frame(function()
+    if rebinding then
+        local vk = reframework:get_first_key_down()
+        -- Mouse buttons are VK 1-6; the click on "Rebind" must not count.
+        if vk and vk > 6 then
+            if vk ~= 0x1B then cfg.keys[rebinding] = vk save_cfg() end -- Esc cancels
+            held[vk] = true
+            rebinding = nil
+        end
+        return
+    end
+    -- Sample each key once so two actions sharing a key both fire.
+    local down, pressed = {}, {}
+    for _, vk in pairs(cfg.keys) do
+        if down[vk] == nil then
+            down[vk] = reframework:is_key_down(vk)
+            pressed[vk] = down[vk] and not held[vk]
+        end
+    end
+    held = down
+    if not cfg.hotkeys_enabled then return end
+    for _, a in ipairs(ACTIONS) do
+        if pressed[cfg.keys[a[1]]] then
+            if a[3] then
+                a[3]()
+            else
+                cfg[a[1]] = not cfg[a[1]]
+                last_message = a[2] .. ": " .. (cfg[a[1]] and "ON" or "OFF")
+                save_cfg()
+            end
+        end
+    end
+end)
+
+---------------------------------------------------------------- UI toolkit
+-- The bindings do not name imgui's colour slots. Only numbers below 33 are used: those are
+-- the same in every REFramework build so far. Draw lists and font sizes are missing from the
+-- stable release (1.5.9.1), where plain widgets are used instead.
+local ui = { page = "Player", inset = 0, heights = {}, slides = {}, wraps = {} }
+
+local function rgb(hex, alpha) -- 0xRRGGBB to imgui's 0xAABBGGRR
+    return (alpha or 255) << 24 | (hex & 0xFF) << 16 | (hex & 0xFF00) | hex >> 16
+end
+
+local COLOR = {
+    text = rgb(0xEAE2D8), dim = rgb(0x9C908A), gold = rgb(0xD0AC6C), red = rgb(0xA8222F),
+    bright = rgb(0xD2394A), green = rgb(0x74B56E), window = rgb(0x0F0C0D, 248), side = rgb(0x151112),
+    card = rgb(0x1C1718), line = rgb(0x352A2C), off = rgb(0x3A3032), hover = rgb(0xFFFFFF, 10),
+}
+
+local STYLE_COLORS = {
+    [0] = COLOR.text, [1] = COLOR.dim, [2] = COLOR.window, [3] = 0, [4] = rgb(0x1C1718, 252),
+    [5] = COLOR.line, [7] = rgb(0x2A2224), [8] = rgb(0x382B2E), [9] = rgb(0x472F34),
+    [14] = 0, [15] = rgb(0x43363A), [16] = rgb(0x5C464B), [17] = COLOR.red,
+    [18] = COLOR.bright, [19] = COLOR.red, [20] = COLOR.bright,
+    [21] = rgb(0x2F2527), [22] = rgb(0x5A2029), [23] = COLOR.red,
+    [24] = rgb(0x3D1C22), [25] = rgb(0x5A2029), [26] = COLOR.red,
+    [30] = rgb(0x43363A), [31] = COLOR.red, [32] = COLOR.bright,
+}
+local STYLE_VARS = {
+    { "Alpha", 1.0 }, { "WindowPadding", 0, 0 }, { "WindowRounding", 0 }, { "WindowBorderSize", 1 },
+    { "WindowMinSize", 600, 420 }, { "ChildRounding", 0 }, { "ChildBorderSize", 0 },
+    { "PopupRounding", 4 }, { "FramePadding", 9, 5 }, { "FrameRounding", 4 }, { "FrameBorderSize", 0 },
+    { "ItemSpacing", 8, 7 }, { "ItemInnerSpacing", 6, 5 }, { "ScrollbarSize", 9 },
+    { "ScrollbarRounding", 5 }, { "GrabRounding", 3 }, { "GrabMinSize", 12 },
+}
+
+-- Runs fn, then always finish: anything left open in imgui breaks every other window.
+function ui.scope(finish, fn, ...)
+    local ok, err = pcall(fn, ...)
+    finish()
+    if not ok then error(err, 0) end
+end
+
+function ui.px(n) return math.floor(n * ui.scale + 0.5) end
+
+function ui.styled(fn)
+    local colors, vars = 0, 0
+    ui.scope(function()
+        imgui.pop_style_var(vars)
+        imgui.pop_style_color(colors)
+    end, function()
+        for slot, color in pairs(STYLE_COLORS) do
+            ui.push_color(slot, color)
+            colors = colors + 1
+        end
+        for _, v in ipairs(STYLE_VARS) do
+            local id = imgui.ImGuiStyleVar and imgui.ImGuiStyleVar[v[1]]
+            if id then
+                local scale = v[1] == "Alpha" and 1.0 or ui.scale
+                imgui.push_style_var(id, v[3] and Vector2f.new(v[2] * scale, v[3] * scale) or v[2] * scale)
+                vars = vars + 1
+            end
+        end
+        fn()
+    end)
+end
+
+-- As a signed number, because the binding reads the colour as a 32-bit int.
+function ui.push_color(slot, color)
+    imgui.push_style_color(slot, color >= 0x80000000 and color - 0x100000000 or color)
+end
+
+function ui.canvas() return imgui.get_window_draw_list and imgui.get_window_draw_list() end
+
+function ui.font(size, fn, ...)
+    if not imgui.push_font_size then return fn(...) end
+    imgui.push_font_size(ui.px(size))
+    ui.scope(imgui.pop_font_size, fn, ...)
+end
+
+function ui.child(id, width, height, fn)
+    imgui.begin_child_window(id, { width, height }, false, 0)
+    ui.scope(imgui.end_child_window, fn)
+end
+
+-- Width left on the current line, inside the page's or card's margin.
+function ui.avail()
+    local bar = imgui.get_scroll_max_y() > 0 and ui.px(9) or 0
+    return math.max(imgui.get_window_size().x - imgui.get_cursor_pos().x - ui.inset - bar, 40)
+end
+
+function ui.wrap(text, width)
+    local key = string.format("%d|%d|%s", width, imgui.calc_text_size("A").y, text)
+    local lines = ui.wraps[key]
+    if lines then return lines end
+    lines = {}
+    local line
+    for word in text:gmatch("%S+") do
+        local longer = line and line .. " " .. word or word
+        if line and imgui.calc_text_size(longer).x > width then
+            lines[#lines + 1] = line
+            line = word
+        else
+            line = longer
+        end
+    end
+    lines[#lines + 1] = line
+    ui.wraps[key] = lines
+    return lines
+end
+
+function ui.text(text, color) imgui.text_colored(text, color or COLOR.text) end
+
+function ui.note(text, color)
+    for _, line in ipairs(ui.wrap(text, ui.avail())) do ui.text(line, color or COLOR.dim) end
+end
+
+-- Text in front of a framed widget, on the same line.
+function ui.label(text, width, color)
+    local canvas, at = ui.canvas(), imgui.get_cursor_screen_pos()
+    if canvas then
+        canvas:add_text({ at.x, at.y + ui.px(5) }, color or COLOR.text, text)
+        imgui.set_cursor_screen_pos({ at.x + width, at.y })
+    else
+        ui.text(text, color)
+        imgui.same_line()
+    end
+end
+
+-- Text that takes the height of a framed widget and ends the line.
+function ui.value(text, color)
+    if not ui.canvas() then ui.text(text, color) return end
+    local at = imgui.get_cursor_screen_pos()
+    ui.label(text, 0, color)
+    local size = imgui.calc_text_size(text)
+    imgui.item_size({ at.x, at.y }, { at.x + size.x, at.y + size.y + ui.px(10) })
+end
+
+function ui.card(title, fn)
+    local canvas, at, width, pad = ui.canvas(), imgui.get_cursor_screen_pos(), ui.avail(), ui.px(14)
+    local height = ui.heights[title] -- of the last frame: the background goes under the content
+    if canvas and height then
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.card, ui.px(6), 0)
+        canvas:add_rect({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.line, ui.px(6), 0, 1.0)
+    end
+    local inset = ui.inset
+    ui.inset = inset + pad
+    imgui.set_cursor_screen_pos({ at.x + pad, at.y + pad })
+    imgui.begin_group()
+    ui.scope(function()
+        imgui.end_group()
+        ui.inset = inset
+        local bottom = imgui.get_cursor_screen_pos().y - ui.px(7) + pad
+        ui.heights[title] = bottom - at.y
+        imgui.set_cursor_screen_pos({ at.x, bottom + ui.px(5) })
+        imgui.spacing()
+    end, function()
+        ui.text(title, COLOR.gold)
+        fn()
+    end)
+end
+
+-- Returns changed, value, like imgui.checkbox. hotkey is a name in cfg.keys.
+function ui.switch(label, value, tip, hotkey, width)
+    local canvas = ui.canvas()
+    if not canvas then
+        local changed, v = imgui.checkbox(label, value)
+        if tip and imgui.is_item_hovered() then imgui.set_tooltip(tip) end
+        return changed, v
+    end
+    width = width or ui.avail()
+    local at, track_w, track_h = imgui.get_cursor_screen_pos(), ui.px(34), ui.px(18)
+    local right = at.x + width - track_w
+    local cap = hotkey and cfg.hotkeys_enabled and cfg.keys[hotkey] and ui.key_cap(cfg.keys[hotkey])
+    local cap_w, line_h, small_h = 0, imgui.calc_text_size("A").y, 0
+    local lines = {}
+    ui.font(14, function()
+        small_h = imgui.calc_text_size("A").y
+        if cap then cap_w = imgui.calc_text_size(cap).x + ui.px(12) end
+        if tip then lines = ui.wrap(tip, width - track_w - cap_w - ui.px(24)) end
+    end)
+    local pad = ui.px(4)
+    local height = math.max(line_h + #lines * (small_h + 1), track_h) + pad * 2
+    local pressed = imgui.invisible_button(label, { width, height }, 8) -- 8: reachable by keyboard
+    if imgui.is_item_hovered() then
+        canvas:add_rect_filled({ at.x - ui.px(6), at.y }, { at.x + width + ui.px(6), at.y + height },
+            COLOR.hover, ui.px(4), 0)
+    end
+    if pressed then value = not value end
+
+    canvas:add_text({ at.x, at.y + pad }, value and COLOR.text or rgb(0xC9BFB7), label)
+    local top = at.y + pad + math.max(0, (line_h - track_h) * 0.5)
+    ui.font(14, function()
+        for i, line in ipairs(lines) do
+            canvas:add_text({ at.x, at.y + pad + line_h + 1 + (i - 1) * (small_h + 1) }, COLOR.dim, line)
+        end
+        if cap then
+            local x = right - cap_w - ui.px(10)
+            canvas:add_rect({ x, top }, { x + cap_w, top + track_h }, COLOR.off, ui.px(3), 0, 1.0)
+            canvas:add_text({ x + ui.px(6), top + (track_h - small_h) * 0.5 }, COLOR.dim, cap)
+        end
+    end)
+
+    local slide = ui.slides[label] or (value and 1.0 or 0.0)
+    slide = slide + ((value and 1.0 or 0.0) - slide) * 0.3
+    ui.slides[label] = slide
+    canvas:add_rect_filled({ right, top }, { right + track_w, top + track_h },
+        value and COLOR.red or COLOR.off, track_h * 0.5, 0)
+    canvas:add_circle_filled({ right + track_h * 0.5 + (track_w - track_h) * slide, top + track_h * 0.5 },
+        track_h * 0.5 - ui.px(3), value and COLOR.text or COLOR.dim, 24)
+    return pressed, value
+end
+
+function ui.toggle(label, key, tip, width)
+    local changed, v = ui.switch(label, cfg[key], tip, key, width)
+    if changed then cfg[key] = v save_cfg() end
+end
+
+-- Toggles in two columns: { { label, key }, ... }
+function ui.toggles(list)
+    local gap = ui.px(28)
+    local width = math.floor((ui.avail() - gap) * 0.5)
+    local left = imgui.get_cursor_screen_pos().x
+    for i, t in ipairs(list) do
+        if i % 2 == 0 then
+            imgui.same_line()
+            imgui.set_cursor_screen_pos({ left + width + gap, imgui.get_cursor_screen_pos().y })
+        end
+        ui.toggle(t[1], t[2], nil, width)
+    end
+end
+
+function ui.slider(label, key, lo, hi, format, neutral)
+    ui.label(label, ui.px(140), neutral and cfg[key] ~= neutral and COLOR.gold or nil)
+    imgui.set_next_item_width(ui.avail() - (neutral and ui.px(68) or 0))
+    local changed, v = imgui.slider_float("##" .. key, cfg[key], lo, hi, format)
+    if changed then cfg[key] = v save_cfg() end
+    if neutral then
+        imgui.same_line()
+        if imgui.button("Reset##" .. key, { ui.avail(), 0 }) then cfg[key] = neutral save_cfg() end
+    end
+end
+
+function ui.multiplier(label, key, lo, hi) ui.slider(label, key, lo, hi, "%.2fx", 1.0) end
+
+-- Equally wide buttons that fill the line and queue their action: { { label, fn }, ... }
+function ui.buttons(list)
+    local width = math.floor((ui.avail() - ui.px(8) * (#list - 1)) / #list)
+    for i, b in ipairs(list) do
+        if i > 1 then imgui.same_line() end
+        if imgui.button(b[1], { width, 0 }) then queue(b[2]) end
+        if b[3] and imgui.is_item_hovered() then imgui.set_tooltip(b[3]) end
+    end
+end
+
+-- One of several, as buttons with the picked one in red: the bindings have no radio buttons.
+function ui.choice(key, labels)
+    local width = math.floor((ui.avail() - ui.px(8) * (#labels - 1)) / #labels)
+    for i, label in ipairs(labels) do
+        if i > 1 then imgui.same_line() end
+        ui.push_color(21, cfg[key] == i and COLOR.red or rgb(0x2F2527))
+        ui.scope(function() imgui.pop_style_color(1) end, function()
+            if imgui.button(label .. "##" .. key, { width, 0 }) then cfg[key] = i save_cfg() end
+        end)
+    end
+end
+
+function ui.main_button(label, fn)
+    ui.push_color(21, rgb(0x7A1C27))
+    ui.scope(function() imgui.pop_style_color(1) end, ui.buttons, { { label, fn } })
+end
+
+function ui.amounts(label, value, id, amounts, fn)
+    ui.label(label, ui.px(60), COLOR.dim)
+    ui.label(value, ui.px(100))
+    local list = {}
+    for i, n in ipairs(amounts) do list[i] = { "+" .. n .. "##" .. id, function() fn(n) end } end
+    ui.buttons(list)
+end
+
+function ui.combo(label, index, labels)
+    ui.label(label, ui.px(90))
+    imgui.set_next_item_width(ui.avail())
+    return imgui.combo("##" .. label, index, labels)
+end
+
+function ui.key_cap(vk) return (key_name(vk):gsub("Numpad", "Num")) end
+
+function ui.dot(color, text)
+    local canvas, at, size = ui.canvas(), imgui.get_cursor_screen_pos(), imgui.calc_text_size("A").y
+    if canvas then
+        canvas:add_circle_filled({ at.x + ui.px(5), at.y + size * 0.5 }, ui.px(4), color, 16)
+        imgui.set_cursor_screen_pos({ at.x + ui.px(16), at.y })
+        ui.text(text, COLOR.dim)
+    else
+        ui.text(text, color)
+    end
+end
+
+function ui.bar(at, width, height, share, color)
+    local canvas = ui.canvas()
+    share = math.max(0.0, math.min(1.0, share))
+    canvas:add_rect_filled({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.off, height * 0.5, 0)
+    if width * share >= height then
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + width * share, at.y + height }, color, height * 0.5, 0)
+    end
+end
+
+---------------------------------------------------------------- UI pages
+function ui.slider_int(label, key, lo, hi)
+    ui.label(label, ui.px(140))
+    imgui.set_next_item_width(ui.avail())
+    local changed, v = imgui.slider_int("##" .. key, cfg[key], lo, hi)
+    if changed then cfg[key] = v save_cfg() end
+end
+
+local function page_player()
+    ui.card("Survival", function()
+        ui.toggle("God mode", "god_mode", "Every hit leaves you at full health. Scripted deaths still kill.")
+        ui.toggle("Ignore hits", "no_hits", "Attacks do not register at all. May break scripted grabs.")
+        ui.toggle("Always guard", "auto_guard", "Every hit counts as guarded.")
+        ui.multiplier("Damage taken", "damage_taken", 0.0, 3.0)
+        ui.main_button("Heal", heal)
+        ui.buttons({ { "+250 max health", function() add_max_health(250.0) end } })
+    end)
+    ui.card("Movement", function()
+        ui.multiplier("Move speed", "move_speed", 0.5, 5.0)
+        ui.multiplier("Game speed", "game_speed", 0.1, 3.0)
+        ui.toggle("Instant acceleration", "fast_accel")
+        ui.toggle("Full speed backwards", "fast_back")
+        ui.toggle("Lift restrictions", "no_forbid", "Run, crouch, guard and use weapons where the story forbids it.")
+    end)
+    ui.card("View", function()
+        ui.toggle("No camera shake", "no_shake")
+        ui.toggle("Custom flashlight", "light")
+        if cfg.light then
+            ui.multiplier("Brightness", "light_power", 0.1, 20.0)
+            ui.slider("Red", "light_r", 0.0, 1.0, "%.2f")
+            ui.slider("Green", "light_g", 0.0, 1.0, "%.2f")
+            ui.slider("Blue", "light_b", 0.0, 1.0, "%.2f")
+        end
+    end)
+end
+
+local function page_combat()
+    ui.card("Ammo", function()
+        ui.toggle("No reload", "infinite_clip", "The clip never empties. Enemies' guns are not affected.")
+        ui.toggle("Shots are free", "no_clip_usage", "Like the above, but the game does not mark the gun as infinite.")
+        ui.toggle("Unlimited reserve ammo", "infinite_reserve")
+        ui.toggle("Unlimited items", "infinite_items", "Ammo, medicine, bombs, lock picks, corrosive, tapes and materials are not used up.")
+        if cfg.infinite_items then
+            ui.toggle("Keep story keys too", "keep_keys", "Normally a key goes away when its lock is open. Kept ones take up room in the bag.")
+        end
+        ui.label(view.loaded and string.format("Clip: %d / %d", view.loaded, view.capacity) or "No gun in hand", ui.px(140))
+        ui.buttons({ { "Fill##clip", set_clip }, { "+10##clip", function() set_clip(10) end },
+            { "+25##clip", function() set_clip(25) end }, { "+50##clip", function() set_clip(50) end } })
+    end)
+    ui.card("Handling", function()
+        ui.toggle("No recoil", "no_recoil")
+        ui.toggle("No spread", "no_spread")
+        ui.toggle("Stronger aim assist", "aim_assist", "The game's own aim assist, over the whole screen. It may only work with a controller.")
+        ui.multiplier("Reload speed", "reload_speed", 1.0, 35.0)
+    end)
+    ui.card("Enemies", function()
+        ui.toggle("One-hit kills", "one_hit_kill", "Bosses can get stuck when they skip a phase.")
+        ui.multiplier("Damage dealt", "damage_dealt", 0.1, 100.0)
+        ui.toggle("Enemy AI off", "ai_off", "They stop making decisions.")
+        local changed, v = ui.switch("Freeze enemies", freeze_enemies, "Their time stands still.", "freeze_enemies")
+        if changed then freeze_enemies = v end
+    end)
+    local gun = view.gun
+    if gun and gun.MaxLoadNum then
+        ui.card("Gun in hand", function()
+            for _, s in ipairs({ { "Clip size", "MaxLoadNum", 1, 500 }, { "Pellets per shot", "DiffusionNum", 1, 50 } }) do
+                ui.label(s[1], ui.px(140))
+                imgui.set_next_item_width(ui.avail())
+                local changed, v = imgui.slider_int("##" .. s[2], gun[s[2]], s[3], s[4])
+                if changed then gun[s[2]] = v queue(function() tune_gun(s[2], v) end) end
+            end
+            ui.label("Range", ui.px(140))
+            imgui.set_next_item_width(ui.avail())
+            local changed, v = imgui.slider_float("##Range", gun.Range, 1.0, 500.0, "%.0f m")
+            if changed then gun.Range = v queue(function() tune_gun("Range", v) end) end
+            ui.buttons({ { "Reset all guns", reset_guns } })
+            ui.note("Lasts until you close the game.")
+        end)
+    end
+end
+
+local function page_targeting()
+    ui.card("ESP", function()
+        ui.toggle("ESP", "esp", "Shows enemies through walls: green when you can hit them, red when not.")
+        if not cfg.esp then return end
+        ui.toggles({ { "Boxes", "esp_box" }, { "Names", "esp_name" }, { "Health", "esp_health" }, { "Lines", "esp_line" } })
+        ui.slider("Distance", "esp_distance", 5.0, 200.0, "%.0f m")
+    end)
+    ui.card("Aimbot", function()
+        ui.toggle("Aimbot", "aimbot")
+        if cfg.aimbot then
+            ui.toggles({ { "Without aiming", "aim_always" }, { "Only visible", "aim_visible" }, { "Show area", "aim_circle" } })
+            ui.choice("aim_point", AIM_POINTS)
+            ui.slider("Area", "aim_fov", 1.0, 60.0, "%.0f degrees")
+            ui.slider("Smoothness", "aim_smooth", 0.0, 20.0, "%.1f")
+        end
+        ui.toggle("Triggerbot", "triggerbot", "Fires when an enemy is under the crosshair.")
+        if cfg.triggerbot then ui.toggle("Also without aiming", "trigger_always") end
+    end)
+end
+
+local place_area, place_index = 1, 1
+local areas, area_labels = {}, {}
+for _, place in ipairs(PLACES) do
+    if not areas[place[1]] then
+        areas[place[1]] = { places = {}, labels = {} }
+        area_labels[#area_labels + 1] = place[1]
+    end
+    local area = areas[place[1]]
+    area.places[#area.places + 1] = place
+    area.labels[#area.labels + 1] = place[2]
+end
+
+local function page_teleport()
+    ui.card("Your position", function()
+        local p = view.position
+        ui.note(p and string.format("%.2f, %.2f, %.2f", p.x, p.y, p.z) or "Load a save first.")
+        ui.buttons({ { "Save position", save_position }, { "Load position", load_position },
+            { "Undo teleport", undo_teleport } })
+    end)
+    ui.card("Places", function()
+        local changed, i = ui.combo("Area", place_area, area_labels)
+        if changed then place_area, place_index = i, 1 end
+        local area = areas[area_labels[place_area]]
+        changed, i = ui.combo("Place", place_index, area.labels)
+        if changed then place_index = i end
+        local place = area.places[place_index]
+        ui.main_button("Teleport", function() teleport(place) end)
+        ui.note("Only go to an area the game has loaded, or you fall through the floor. Undo teleport brings you back.")
+    end)
+end
+
+local item_category, item_index, item_count = 1, 1, 10
+local function item_rows(title, rows, set)
+    ui.card(title, function()
+        if #rows == 0 then ui.note("Nothing here.") end
+        for i, row in ipairs(rows) do
+            ui.label(row.name, ui.avail() - ui.px(260))
+            ui.label(string.format("%d / %d", row.count, row.max), ui.px(80), COLOR.gold)
+            if row.max > 1 then
+                ui.buttons({ { "+10##" .. title .. i, function() set(row, row.count + 10) end },
+                    { "Fill##" .. title .. i, function() set(row, math.max(row.max, row.count)) end } })
+            else
+                ui.value("")
+            end
+        end
+    end)
+end
+
+local function page_items()
+    ui.card("Add to the item box", function()
+        if not catalog then ui.note("Load a save first.") return end
+        local labels, lists = {}, {}
+        for _, c in ipairs(CATEGORIES) do
+            if catalog[c[1]] then
+                labels[#labels + 1] = c[2]
+                lists[#lists + 1] = catalog[c[1]]
+            end
+        end
+        if #lists == 0 then ui.note("The game lists no items here.") return end
+        item_category = math.min(item_category, #lists)
+        local changed, i = ui.combo("Category", item_category, labels)
+        if changed then item_category, item_index = i, 1 end
+        local names = {}
+        for n, e in ipairs(lists[item_category]) do names[n] = e.label end
+        item_index = math.min(item_index, #names)
+        changed, i = ui.combo("Item", item_index, names)
+        if changed then item_index = i end
+        ui.label("Count", ui.px(90))
+        imgui.set_next_item_width(ui.avail())
+        changed, i = imgui.slider_int("##count", item_count, 1, 100)
+        if changed then item_count = i end
+        local entry, count = lists[item_category][item_index], item_count
+        ui.main_button("Add item", function() add_item(entry, count) end)
+        ui.buttons({ { "Read the item list again", build_catalog, "For example after starting a DLC." } })
+        ui.note("Take the items out at any item box. Key items can confuse the story.")
+    end)
+    item_rows("Inventory", view.items, function(row, n) row.obj:call("setStackNum", n) end)
+    item_rows("Item box", view.box, function(row, n) row.obj:set_field("Num", n) end)
+    ui.card("Inventory size", function()
+        ui.note(view.size and "Now: size " .. (view.size + 1) .. " of 3. Making it smaller can lose items." or "Load a save first.")
+        ui.buttons({ { "Size 1", function() set_inventory_size(0) end }, { "Size 2", function() set_inventory_size(1) end },
+            { "Size 3", function() set_inventory_size(2) end } })
+    end)
+end
+
+local function page_world()
+    ui.card("Finding things", function()
+        ui.toggle("Item vision", "item_vision", "Shows items through walls, as if you just took psychostimulants.")
+        ui.toggle("Highlight interactables", "highlight", "Their icons show from any distance.")
+        ui.toggle("Full map", "full_map")
+        ui.toggle("Open locked doors", "open_doors", "Skipping ahead can break the story. Keep a save.")
+    end)
+    ui.card("Game", function()
+        ui.label("Difficulty", ui.px(140))
+        local list = {}
+        for i, name in ipairs({ "Easy", "Normal", "Madhouse" }) do
+            list[i] = { (view.difficulty == i - 1 and "> " or "") .. name .. "##difficulty", function() set_difficulty(i - 1) end }
+        end
+        ui.buttons(list)
+        ui.label(view.play_time and string.format("Play time %d:%02d", view.play_time // 3600, view.play_time // 60 % 60)
+            or "Play time", ui.px(140))
+        ui.buttons({ { "Reset##time", function() set_game_field("LastSavePlayTime", 0.0, "Play time reset") end } })
+        ui.label("Restarts " .. (view.restarts or ""), ui.px(140))
+        ui.buttons({ { "Reset##restarts", function() set_game_field("RestartCount", 0, "Restart count reset") end } })
+    end)
+end
+
+local function page_dlc()
+    ui.note("Each part works while you play that mode.")
+    ui.card("21" .. (view.cards and "  (running)" or ""), function()
+        ui.toggle("Set your total", "card_player")
+        if cfg.card_player then ui.slider_int("Your total", "card_player_sum", 1, 30) end
+        ui.toggle("Opponent always busts", "card_banker")
+        ui.toggle("Reveal the opponent's total", "card_reveal")
+        ui.toggle("Deal new cards", "card_exchange", "Keeps asking for a card exchange. Turn it off again to play.")
+    end)
+    ui.card("Bedroom" .. (view.bedroom and "  (running)" or ""), function()
+        ui.toggle("Marguerite never notices", "bedroom_unnoticed", "Anything out of place counts as put back.")
+        ui.buttons({ { "Make her come now", call_marguerite } })
+    end)
+    ui.card("Nightmare" .. (view.scrap and "  (running)" or ""), function()
+        ui.toggle("Unlimited scrap", "scrap_free")
+        ui.toggle("Everything is free", "craft_free")
+        ui.multiplier("Scrap found", "scrap_mult", 1.0, 100.0)
+        ui.multiplier("Crusher speed", "crusher_speed", 1.0, 50.0)
+        ui.label("Scrap " .. (view.scrap or ""), ui.px(140))
+        ui.buttons({ { "+1000##scrap", function() add_scrap(1000) end }, { "+10000##scrap", function() add_scrap(10000) end },
+            { "+100000##scrap", function() add_scrap(100000) end } })
+    end)
+    ui.card("Not a Hero" .. (view.hero and "  (running)" or ""), function()
+        ui.toggle("Unlimited air", "hero_air")
+        ui.toggle("Unlimited grenades", "hero_grenades")
+        ui.multiplier("Throw speed", "hero_throw", 0.5, 10.0)
+    end)
+    ui.card("Jack's 55th Birthday" .. (view.birthday and "  (running)" or ""), function()
+        ui.toggle("Clear courses at the start", "jack_finish")
+        ui.buttons({ { "Clear this course now", finish_course } })
+        ui.toggle("Bonus time never ends", "jack_bonus_infinite", "Once a bonus is running.")
+        ui.multiplier("Bonus time", "jack_bonus_mult", 1.0, 100.0)
+        ui.toggle("Bonus weapon never runs out", "jack_blaster")
+        ui.toggle("One meal fills Jack", "jack_satiety_full")
+        ui.multiplier("Food value", "jack_satiety_mult", 1.0, 50.0)
+    end)
+end
+
+local function page_hotkeys()
+    ui.card("Hotkeys", function()
+        ui.toggle("Enable hotkeys", "hotkeys_enabled")
+        for _, a in ipairs(ACTIONS) do
+            local waiting = rebinding == a[1]
+            ui.label(a[2], ui.avail() - ui.px(230))
+            ui.label(key_name(cfg.keys[a[1]]), ui.px(110), COLOR.gold)
+            if imgui.button((waiting and "Press a key" or "Rebind") .. "##" .. a[1], { ui.avail(), 0 }) then
+                rebinding = a[1]
+            end
+        end
+        ui.note("Esc cancels a rebind.")
+    end)
+end
+
+local function page_status()
+    if last_error then
+        ui.card("Last error", function()
+            ui.note(last_error, COLOR.bright)
+            if imgui.button("Clear error") then last_error = nil end
+        end)
+    end
+    local attached = 0
+    for _, h in ipairs(hook_status) do if h[2] then attached = attached + 1 end end
+    ui.card("Game hooks", function()
+        ui.note(string.format("%d of %d attached", attached, #hook_status))
+        for _, h in ipairs(hook_status) do
+            ui.dot(h[2] and COLOR.green or COLOR.bright, h[2] and h[1] or "MISSING  " .. h[1])
+        end
+    end)
+end
+
+-- Name, page, and the settings counted in the badge.
+local PAGES = {
+    { "Player", page_player, { "god_mode", "no_hits", "auto_guard", "damage_taken", "move_speed", "game_speed",
+        "fast_accel", "fast_back", "no_forbid", "no_shake", "light" } },
+    { "Combat", page_combat, { "infinite_clip", "no_clip_usage", "infinite_reserve", "infinite_items", "no_recoil",
+        "no_spread", "reload_speed", "aim_assist", "one_hit_kill", "damage_dealt", "ai_off" } },
+    { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
+    { "Teleport", page_teleport, {} },
+    { "Items", page_items, {} },
+    { "World", page_world, { "item_vision", "highlight", "open_doors", "full_map" } },
+    { "DLC", page_dlc, { "card_player", "card_banker", "card_reveal", "card_exchange", "bedroom_unnoticed", "scrap_free",
+        "scrap_mult", "crusher_speed", "craft_free", "hero_air", "hero_grenades", "hero_throw", "jack_finish",
+        "jack_bonus_mult", "jack_bonus_infinite", "jack_blaster", "jack_satiety_mult", "jack_satiety_full" } },
+    { "Hotkeys", page_hotkeys, {} },
+    { "Status", page_status, {} },
+}
+
+---------------------------------------------------------------- UI window
+local function draw_nav(page, width)
+    local name, active = page[1], 0
+    for _, key in ipairs(page[3]) do
+        if cfg[key] == true or (type(cfg[key]) == "number" and cfg[key] ~= 1.0) then active = active + 1 end
+    end
+    if name == "Combat" and freeze_enemies then active = active + 1 end
+    local canvas, selected = ui.canvas(), ui.page == name
+    if not canvas then
+        ui.push_color(21, selected and COLOR.red or rgb(0x2F2527))
+        ui.scope(function() imgui.pop_style_color(1) end, function()
+            if imgui.button(name .. "##nav", { width, 0 }) then ui.page = name end
+        end)
+        return
+    end
+    local at, height = imgui.get_cursor_screen_pos(), ui.px(34)
+    if imgui.invisible_button(name .. "##nav", { width, height }, 8) then ui.page, selected = name, true end
+    local hovered = imgui.is_item_hovered()
+    if selected then
+        canvas:add_rect_filled_multi_color({ at.x, at.y }, { at.x + width, at.y + height },
+            rgb(0xA8222F, 110), rgb(0xA8222F, 0), rgb(0xA8222F, 0), rgb(0xA8222F, 110))
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + ui.px(3), at.y + height }, COLOR.bright, 0, 0)
+    elseif hovered then
+        canvas:add_rect_filled({ at.x, at.y }, { at.x + width, at.y + height }, COLOR.hover, 0, 0)
+    end
+    local line_h = imgui.calc_text_size("A").y
+    canvas:add_text({ at.x + ui.px(18), at.y + (height - line_h) * 0.5 },
+        (selected or hovered) and COLOR.text or COLOR.dim, name)
+    local error_here = name == "Status" and last_error
+    if active > 0 or error_here then
+        local badge = error_here and "!" or tostring(active)
+        local x, y = at.x + width - ui.px(20), at.y + height * 0.5
+        ui.font(14, function()
+            local size = imgui.calc_text_size(badge)
+            canvas:add_circle_filled({ x, y }, ui.px(9), COLOR.red, 20)
+            canvas:add_text({ x - size.x * 0.5, y - size.y * 0.5 }, COLOR.text, badge)
+        end)
+    end
+end
+
+local function draw_header(origin, width, height)
+    local canvas = ui.canvas()
+    local health = player and view.health
+    local status = health and string.format("Health: %.0f / %.0f", health, view.max_health)
+        or "Load a save to use the trainer."
+    if canvas then
+        canvas:add_rect_filled_multi_color({ origin.x, origin.y }, { origin.x + width, origin.y + height },
+            rgb(0x4A121A), rgb(0x171112), rgb(0x171112), rgb(0x2A0D12))
+        canvas:add_rect_filled({ origin.x, origin.y + height - 1 }, { origin.x + width, origin.y + height },
+            COLOR.red, 0, 0)
+        ui.font(25, function()
+            canvas:add_text({ origin.x + ui.px(18), origin.y + ui.px(9) }, COLOR.text, "RE7 TRAINER")
+        end)
+        ui.font(14, function()
+            canvas:add_text({ origin.x + ui.px(19), origin.y + ui.px(39) }, COLOR.gold, "Resident Evil 7")
+            local bar_w = ui.px(200)
+            local x = origin.x + width - bar_w - ui.px(56)
+            local text_w = imgui.calc_text_size(status).x
+            canvas:add_text({ x + bar_w - text_w, origin.y + ui.px(16) }, health and COLOR.text or COLOR.dim, status)
+            if health then
+                local share = view.max_health > 0 and health / view.max_health or 0
+                ui.bar({ x = x, y = origin.y + ui.px(38) }, bar_w, ui.px(7), share,
+                    share > 0.35 and COLOR.green or COLOR.bright)
+            end
+        end)
+    else
+        imgui.set_cursor_screen_pos({ origin.x + ui.px(18), origin.y + ui.px(9) })
+        ui.text("RE7 TRAINER   " .. status, COLOR.gold)
+    end
+    imgui.set_cursor_screen_pos({ origin.x + width - ui.px(40), origin.y + ui.px(16) })
+    if imgui.button("X##close", { ui.px(28), ui.px(28) }) then cfg.show_window = false save_cfg() end
+    if imgui.is_item_hovered() then
+        imgui.set_tooltip("Close. To reopen: Script Generated UI, RE7 Trainer.")
+    end
+end
+
+local function draw_window()
+    local origin, size = imgui.get_window_pos(), imgui.get_window_size()
+    local header, footer, side = ui.px(62), ui.px(30), ui.px(170)
+    local body = math.max(size.y - header - footer, 50)
+    local canvas = ui.canvas()
+    draw_header(origin, size.x, header)
+    if canvas then
+        canvas:add_rect_filled({ origin.x, origin.y + header }, { origin.x + side, origin.y + size.y }, COLOR.side, 0, 0)
+    end
+
+    imgui.set_cursor_screen_pos({ origin.x, origin.y + header + ui.px(10) })
+    ui.child("##nav", side, body - ui.px(10), function()
+        for _, page in ipairs(PAGES) do draw_nav(page, side) end
+    end)
+
+    imgui.set_cursor_screen_pos({ origin.x + side, origin.y + header })
+    ui.child("##page_" .. ui.page, size.x - side - 1, body, function() -- one per page keeps its scroll position
+        local margin = ui.px(16)
+        ui.inset = margin
+        local at = imgui.get_cursor_screen_pos()
+        imgui.set_cursor_screen_pos({ at.x + margin, at.y + margin })
+        imgui.begin_group()
+        ui.scope(imgui.end_group, function()
+            for _, page in ipairs(PAGES) do
+                if page[1] == ui.page then guarded("ui " .. page[1], page[2]) end
+            end
+            imgui.spacing()
+        end)
+    end)
+
+    imgui.set_cursor_screen_pos({ origin.x + side + ui.px(16), origin.y + size.y - footer + ui.px(6) })
+    if last_message or not last_error then
+        ui.dot(last_message and COLOR.gold or COLOR.off, last_message or "Ready")
+        if last_error then imgui.same_line() end
+    end
+    if last_error then ui.dot(COLOR.bright, "An error occurred, see Status.") end
+end
+
+-- Its own window, shown together with REFramework's.
+re.on_frame(function()
+    if not cfg.show_window or not reframework:is_drawing_ui() then return end
+    guarded("window", function()
+        ui.scale = imgui.calc_text_size("A").y / 16.0
+        ui.styled(function()
+            local screen = imgui.get_display_size()
+            local width, height = math.min(ui.px(780), screen.x), math.min(ui.px(700), screen.y)
+            imgui.set_next_window_size({ width, height }, 4) -- 4: only the first time
+            imgui.set_next_window_pos({ math.max(screen.x - width - 60, 0), math.max((screen.y - height) * 0.5, 0) }, 4)
+            -- No title bar, scrollbar, wheel scrolling or collapsing.
+            imgui.begin_window("RE7 Trainer", nil, 1 | 8 | 16 | 32)
+            ui.scope(imgui.end_window, draw_window)
+        end)
+    end)
+end)
+
+re.on_draw_ui(function()
+    if not imgui.tree_node("RE7 Trainer") then return end
+    local changed, v = imgui.checkbox("Show the trainer window", cfg.show_window)
+    if changed then cfg.show_window = v save_cfg() end
+    imgui.tree_pop()
+end)

@@ -1,0 +1,42 @@
+# RE7Trainer
+
+One REFramework Lua script, `reframework/autorun/re7_trainer.lua`, for the DX12 version of RE7 (`re7.exe`, type
+database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot math and most rules come from there.
+**Nothing has been tried in the game yet**: only against the mock engine and the game's own type data.
+
+## Commands
+
+    python tools/re7sdk.py dump <re7.exe> build/sdk.txt       # all types, once per game update
+    python tools/show.py app.PlayerCamera                     # print types from the dump
+    python tools/re7sdk.py dis|calls <re7.exe> Type::method   # disassemble, list callers
+    python tests/run_tests.py --sdk build/sdk.txt --exe <re7.exe>
+    python deploy.py                                          # then Reset Scripts in REFramework
+
+## Rules
+
+- UI and hotkeys run on the render thread. They change `cfg` or `queue()` work. Everything that calls the game runs
+  from `UpdateBehavior`. The UI draws from the `view` snapshot.
+- A post hook must return a value: nil makes the game see 0. State from pre to post goes in `thread.get_hook_storage()`.
+- `obj:call()` and `get_field()` with a wrong name are silently nil. The `--sdk` check finds those.
+- Never call a method with a `ref` parameter: it corrupts the engine. `Inventory.addItem` has one, so items are added
+  with `ItemBoxData.addItem`.
+- Do not hook methods that share their code (`DamageController.canSubHealth` shares it with thousands) or that were
+  compiled into their callers (`canDamage`, `adjustHealth`, `expendBullet`). The `--exe` check finds both.
+- An error with "(...)" comes from the engine. Do not repeat the call.
+- Anything changed in the engine is put back: `keep()`/`release()` for fields, the rest in `on_script_reset`.
+- imgui colour slots below 33 only. Close everything through `ui.scope`.
+
+## How the game works
+
+- Offsets in the dump start at the class's own fields. In a disassembly, add 0x50 for behaviors, 0x10 for plain objects.
+- Player: `ObjectManager.getPlayer()`; its `PlayerStatus` component has fields for everything else.
+  Not a Hero uses `CH8*` classes, End of Zoe `CH9*`. Their overrides need hooks of their own.
+- Damage: `addDamageCore` calls `HealthInfo.set_health` for the hit, then again if the target must not die.
+- Enemies: there is no list to read, so `AI.ThinkBase.updateThinkOff`, which runs every frame for each, collects them.
+- Doors: `DoorPush.setInteract` tests `IsLocked`. The hook clears it only during that call, so saves do not change.
+- Items: `Item.ItemCategoryType.KeyItem` (4) is the type check, like `ItemCategory.KeyItemHash` in RE8. Locks work before
+  the item is taken (`InventoryItemSelect.selectedProcess`), so keeping keys blocks nothing, it only fills the bag.
+  The full item list is `ItemManager._ItemSettings`; the enum `app.ItemID` lacks tapes and many keys.
+- Enemy names: from what the em#### classes do. Not yet compared with the game.
+- Item vision ("Megusuri"): `MegusuriTime` counts up to `MegusuriMaxTime`.
+- Camera: `lateUpdate` adds `AdditionalHorizontal/VerticalRotation` (degrees) to the view and clears them. Negative is up.
