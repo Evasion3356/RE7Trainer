@@ -1,13 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — 2026-12-31
 
-- First version.
-- Read and change the Steroids and Stabilizer levels, on the Player page.
-- End of Zoe: gauntlets that charge instantly, unlimited throwing weapons, and buttons to add a gauntlet.
-- 21: add trump cards to your hand. Each one shows the game's own description.
-- 21: a switch that makes lost rounds cost nothing.
-- God mode also covers the food in Bedroom.
-- Add items straight to the inventory. A weapon in the item box is moved, with its loaded rounds.
-- Weapons are added one at a time, and never twice.
-- Open the item box anywhere: a button on the Items page and numpad `/`.
+First version. Requires [REFramework](https://github.com/praydog/REFramework), which is not included.
+
+- Player: god mode (also for the food in Bedroom), ignore hits, always guard, damage taken, heal, max health, Steroids and Stabilizer levels, move and game speed, no camera shake, custom flashlight.
+- Combat: no reload, unlimited reserve ammo and items, no recoil, no spread, reload speed, one-hit kills, damage dealt, enemy AI off, freeze enemies, stats of the gun in hand.
+- ESP and aimbot: enemy boxes, names, health and lines, an aimbot with aim point, area, smoothing and a visibility check, and a triggerbot.
+- Teleport: save and load a position, undo, and 86 places.
+- Items: open the item box anywhere, add items to the inventory or the item box, change stacks and inventory size. A weapon you already own is moved from the item box with its loaded rounds, never made twice.
+- World: item vision, highlighted interactables, full map, open locked doors, difficulty, play time, restart count.
+- 21: set your total, make the opponent bust, reveal their total, add trump cards, lose without a penalty.
+- Bedroom, Nightmare, Not a Hero, End of Zoe and Jack's 55th Birthday: options of their own, such as unlimited scrap, unlimited air and gauntlets that charge instantly.
+- Its own window with a page for each group of options, rebindable hotkeys, and a status page showing which hooks attached.

@@ -1,14 +1,18 @@
-# RE7 Trainer
+# Resident Evil 7 Trainer ESP and Aimbot
 
-A trainer for Resident Evil 7 biohazard (the DirectX 12 version), as a single script for
-[REFramework](https://github.com/praydog/REFramework). It has the cheats of the Cheat Engine table
+A trainer for Resident Evil 7 biohazard (the DirectX 12 version), running as a
+[REFramework](https://github.com/praydog/REFramework) script. It has the cheats of the Cheat Engine table
 `re7_DX12_v3.0.0_Full.CT`, plus ESP, an aimbot, adding items and hotkeys you can change.
+
+**Requires REFramework**, which is not included in the download.
 
 ## Install
 
-1. Put REFramework's `dinput8.dll` for RE7 in the game folder.
-2. Copy `reframework/autorun/re7_trainer.lua` to the same path in the game folder, or run `python deploy.py`.
-3. Press Insert in the game.
+1. Install REFramework for RE7 (`dinput8.dll` in the game folder, next to `re7.exe`).
+2. Extract the release zip into the game folder, so the script ends up at `reframework/autorun/re7_trainer.lua`.
+3. Start the game, load a save, press **Insert**. The trainer has its own window next to REFramework's.
+
+Closed the window? Open **Script Generated UI → RE7 Trainer** in REFramework and turn on "Show the trainer window". Made on REFramework [nightly 01481](https://github.com/praydog/REFramework-nightly/releases). The stable release (1.5.9.1) shows a simpler version of the menu.
 
 ## Pages
 
@@ -25,3 +29,25 @@ Default hotkeys (numpad): 1 god mode, 2 no reload, 3 unlimited items, 4 one-hit 
 7 save position, 8 load position, 9 ESP, 0 aimbot, `.` triggerbot, `+` item vision, `-` freeze enemies, `*` undo teleport, `/` open item box.
 
 Settings are saved in `reframework/data/re7_trainer.json`.
+
+## Good to know
+
+- **Back up your save.** Items, weapons, upgrades, max health and inventory size become permanent once the game saves.
+- Not every option has been tried in play. If something doesn't work, look at the **Status** page.
+- One-hit kills can get bosses stuck when they skip a phase.
+- Opening locked doors, and adding key items, can break the story.
+- Making the inventory smaller can lose items.
+- Only teleport to an area the game has loaded, or you fall through the floor. Undo teleport brings you back.
+- God mode does not stop scripted deaths, and unlimited items does not cover story keys unless you turn that on.
+- The aimbot and triggerbot work while you aim a gun, unless you change that in the menu.
+
+## Development
+
+```
+pip install lupa capstone numpy
+python tests/run_tests.py     # tests against a mock engine
+python deploy.py              # copy the script into the game folder
+python make_release.py        # build RE7Trainer.zip
+```
+
+See [AGENTS.md](AGENTS.md) for how it works and how to find things in the game's code.

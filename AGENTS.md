@@ -59,3 +59,18 @@ database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot ma
 - Enemy names: from what the em#### classes do. Not yet compared with the game.
 - Item vision ("Megusuri"): `MegusuriTime` counts up to `MegusuriMaxTime`.
 - Camera: `lateUpdate` adds `AdditionalHorizontal/VerticalRotation` (degrees) to the view and clears them. Negative is up.
+
+## Releasing
+
+The public name, on Nexus and in the README, is "Resident Evil 7 Trainer ESP and Aimbot". The repo, zip, script and
+menu keep the short name RE7Trainer / RE7 Trainer. The pipeline is the one of RE8Trainer.
+
+1. Put the version and date in `CHANGELOG.md` (`## X.Y.Z — YYYY-MM-DD`, newest first). Keep `nexus_description.bbcode`
+   (the Nexus page text) in step with the README. It is pasted in by hand.
+2. Run the tests with `--sdk` and `--exe`; GitHub can only run the mock ones.
+3. Commit, then push a tag named exactly the version (`git tag X.Y.Z && git push origin X.Y.Z`).
+4. `.github/workflows/release.yml` runs the tests, publishes a GitHub release with `RE7Trainer-X.Y.Z.zip` and the
+   changelog section, then uploads to Nexus. It skips Nexus when that already shows the version.
+
+Nexus game: `residentevil7`, id 3111. The first file is uploaded by hand; then fill in `NEXUS_PAGE_ID`, `NEXUS_MOD_ID`
+and `NEXUS_FILE_ID` in the workflow. While they are empty, Nexus is skipped. It also needs the `NEXUS_API_KEY` repo secret.
