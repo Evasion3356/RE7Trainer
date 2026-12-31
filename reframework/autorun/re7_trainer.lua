@@ -71,6 +71,7 @@ local cfg = {
     esp_name = true,
     esp_health = true,
     esp_line = false,
+    esp_traps = true,
     esp_distance = 60.0,   -- metres
     aimbot = false,
     aim_always = false,    -- false: only while aiming a gun
@@ -1980,6 +1981,104 @@ local function update_esp()
     esp_view = v
 end
 
+-- Traps for the ESP. Nothing in the game lists them, so the scene is searched for one kind every
+-- tenth of a second. core: the field with the hit controller of the part that explodes.
+local traps = { found = {}, kind = 0, next_search = 0 }
+
+function traps.fsm_spent(tracker)
+    return function(c)
+        local fsm = c:get_field(tracker)
+        local state = fsm and fsm:call("getCurrentStateName") or ""
+        return state:find("Explosion") ~= nil or state:find("Broken") ~= nil
+    end
+end
+
+-- Oil cans and the crates that explode are the same component.
+function traps.crate_spent(type_field)
+    return function(c) return c:get_field(type_field) ~= 1 or c:get_field("IsExplosion") end
+end
+
+function traps.gas_spent(c) return c:get_field("BombRno") >= 3 end -- Exploded, End
+
+traps.kinds = {
+    { "app.WireTrap", "Tripwire", traps.fsm_spent("FsmStateTracker"), core = "CoreHitController" },
+    { "app.WireTrapIMD", "Tripwire", traps.fsm_spent("FsmStateTracker"), core = "CoreHitController" },
+    { "app.CH9WireTrap", "Tripwire", traps.fsm_spent("_FsmStateTracker"), core = "_CoreHitController" },
+    { "app.Oilcan", "Trapped crate", traps.crate_spent("OilcanType") },
+    { "app.CH8Oilcan2", "Trapped crate", traps.crate_spent("OilcanType") },
+    { "app.CH9Bomb", "Trapped crate", traps.crate_spent("BombType") },
+    { "app.BombBoxControlIMD", "Trapped crate", function(c)
+        local can = c:get_field("MyOilcan")
+        -- With the crate type it is already in the list above.
+        return c:get_field("IsUsed") or (can and (can:get_field("OilcanType") == 1 or can:get_field("IsExplosion")))
+    end },
+    { "app.GasBomb", "Gas trap", traps.gas_spent },
+    { "app.CH8GasBomb", "Gas trap", traps.gas_spent },
+    { "app.CH9GasBomb", "Gas trap", traps.fsm_spent("_FsmStateTracker") },
+    { "app.CH8InfraredTrap", "Laser trap", function(c) -- CoreState.Wait, WireState.Disable
+        return c:get_field("coreState") ~= 0 or c:get_field("wireState") == 2
+    end, core = "CoreHitController" },
+    { "app.CH8Gunturret", "Turret", function(c) return c:get_field("IsBroken") end },
+    { "app.CH9MoldTrap", "Mold trap", function() return false end },
+}
+
+function traps.wanted() return cfg.esp and cfg.esp_traps and player ~= nil end
+
+function traps.search()
+    if not traps.wanted() then traps.found = {} return end
+    local now = os.clock()
+    if now < traps.next_search then return end
+    traps.next_search = now + 0.1
+    traps.kind = traps.kind % #traps.kinds + 1
+    local kind, list = traps.kinds[traps.kind], {}
+    traps.found[traps.kind] = list -- also when the search fails
+    local scene = current_scene()
+    local found = scene and scene:call("findComponents(System.Type)", sdk.typeof(kind[1]))
+    for _, c in ipairs(found and found:get_elements() or {}) do
+        local go = c:call("get_GameObject")
+        local core = kind.core and c:get_field(kind.core)
+        local core_go = core and core:call("get_GameObject") or go
+        if go then list[#list + 1] = { obj = c, go = go, core = core_go, transform = core_go:call("get_Transform") } end
+    end
+end
+
+function traps.update()
+    traps.view = nil
+    if not traps.wanted() or in_cutscene() then return end
+    local from = camera_pose()
+    if not from then return end
+    local view = {}
+    for i, list in pairs(traps.found) do
+        local kind = traps.kinds[i]
+        for _, t in ipairs(list) do
+            -- The game switches objects off that are used up or not there yet.
+            if t.go:call("get_Valid") and t.core:call("get_Valid") and (t.go:call("get_Draw") or t.go:call("get_Update"))
+                and not kind[3](t.obj) then
+                local p = t.transform:call("get_Position")
+                local x, y, z = p.x - from.x, p.y - from.y, p.z - from.z
+                local distance = math.sqrt(x * x + y * y + z * z)
+                if distance <= cfg.esp_distance then
+                    view[#view + 1] = { at = p, top = Vector3f.new(p.x, p.y + 0.3, p.z), name = kind[2], distance = distance }
+                end
+            end
+        end
+    end
+    traps.view = view
+end
+
+function traps.draw()
+    local screen, color = imgui.get_display_size(), 0xFF20A0FF -- orange
+    for _, t in ipairs(traps.view or {}) do
+        local at, top = draw.world_to_screen(t.at), draw.world_to_screen(t.top)
+        if at and top then
+            local half = math.max(math.abs(at.y - top.y) * 0.5, 4.0)
+            if cfg.esp_box then draw.outline_rect(at.x - half, at.y - half, half * 2, half * 2, color) end
+            if cfg.esp_line then draw.line(screen.x * 0.5, screen.y, at.x, at.y, color) end
+            if cfg.esp_name then draw.text(string.format("%s  %.0f m", t.name, t.distance), at.x - half, at.y + half + 2, color) end
+        end
+    end
+end
+
 local WHITE, BLACK = 0xFFFFFFFF, 0xC0000000 -- colours are 0xAABBGGRR
 local VISIBLE, HIDDEN, AIMED = 0xFF40FF40, 0xFF4060FF, 0xFF00FFFF
 
@@ -2122,6 +2221,8 @@ end
 -- Taken after the animations, so the boxes sit on this frame's pose.
 re.on_application_entry("BeginRendering", function() targeting("esp", update_esp) end)
 re.on_frame(function() targeting("esp drawing", draw_esp) end)
+re.on_application_entry("BeginRendering", function() guarded("traps", traps.update) end)
+re.on_frame(function() guarded("trap drawing", traps.draw) end)
 
 re.on_pre_application_entry("UpdateBehavior", function()
     update_held_arm()
@@ -2142,6 +2243,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     targeting("aimbot", update_aimbot)
     targeting("triggerbot", update_triggerbot)
     targeting("visibility", update_visibility)
+    guarded("trap search", traps.search)
     guarded("crosshair", crosshair.update)
     guarded("custom crosshair", crosshair.update_custom)
 
@@ -2721,6 +2823,7 @@ local function page_targeting()
         ui.toggle("ESP", "esp", "Shows enemies through walls: green when you can hit them, red when not.")
         if not cfg.esp then return end
         ui.toggles({ { "Boxes", "esp_box" }, { "Names", "esp_name" }, { "Health", "esp_health" }, { "Lines", "esp_line" } })
+        ui.toggle("Traps", "esp_traps", "Tripwires, trapped crates and more, in orange. Gone once they are used up.")
         ui.slider("Distance", "esp_distance", 5.0, 200.0, "%.0f m")
     end)
     ui.card("Aimbot", function()

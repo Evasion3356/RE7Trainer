@@ -18,7 +18,7 @@ Closed the window? Open **Script Generated UI → RE7 Trainer** in REFramework a
 
 - **Player**: god mode, ignore hits, always guard, damage taken, heal, max health, Steroids and Stabilizer levels, move and game speed, camera shake, flashlight.
 - **Combat**: ammo, unlimited items, recoil, spread, reload speed, aim assist, one-hit kills, damage dealt, enemy AI, crosshair (type, look, size and color, or a custom one), the gun in hand.
-- **ESP and aimbot**: also silent aim (shots turn to the enemy, your view does not) and a triggerbot.
+- **ESP and aimbot**: also traps in the ESP, silent aim (shots turn to the enemy, your view does not) and a triggerbot.
 - **Teleport**: save, load, undo, and 86 places.
 - **Items**: open the item box anywhere, add to the inventory or the item box, change stacks, inventory size.
 - **World**: item vision, highlighted interactables, full map, locked doors, difficulty, play time, restarts.

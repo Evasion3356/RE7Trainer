@@ -133,6 +133,8 @@ local icon = obj("icon", { FarCameraInDistSq = 4.0 })
 local thing = obj("thing", { CameraInDistMaxSq = 2.0, FarIconDisp = icon })
 local THINGS = { thing }
 local scene = obj("scene", {}, { set_TimeScale = function(n) TS = n end })
+local TRAPS = {}
+scene.m["findComponents(System.Type)"] = function(t) SEARCHED = (SEARCHED or 0) + 1 return array(TRAPS[t] or {}) end
 local S = {
     ["app.ObjectManager"] = obj("om", {}, { ["getPlayer()"] = function() return PLAYING and player_go or nil end }),
     ["app.MenuManager"] = obj("menus", {}, {
@@ -529,7 +531,37 @@ rays.DamageCheckDefault = { cylinder_hit } tick() tick() eq(fires(), false, "sil
 rays.DamageCheckDefault, rays.EffectCheckBullet = {}, { collider } AIMING = false tick() eq(fires(), false, "silent trigger: only while aiming")
 AIMING = true set("Silent aim", false) tick() eq(fires(), false, "without silent aim: only under the crosshair") set("Triggerbot", false)
 set("Only visible", true) rays.DamageCheckDefault = { collider } clean("silent aim: no errors")
-HERE = false tick() tick() eq(drawn("outline_rect"), 0, "gone enemy dropped") clean("enemies: no errors")
+HERE = false tick() tick() eq(drawn("outline_rect"), 0, "gone enemy dropped")
+do -- traps
+    local valid, shown = true, true
+    local function at(x) return obj("trap go", {}, { get_Valid = function() return valid end, get_Draw = function() return shown end,
+        get_Update = function() return shown end, get_Transform = obj("t", {}, { get_Position = v3(x, 1, -5) }) }) end
+    local function trap(kind, fields, x) return obj(kind, fields, { get_GameObject = at(x) }) end
+    local function search() for _ = 1, 30 do tick() end end
+    local state = "Wait"
+    local tracker = obj("fsm", {}, { getCurrentStateName = function() return state end })
+    local core = obj("hit", {}, { get_GameObject = at(1) })
+    local crate = trap("crate", { OilcanType = 1, IsExplosion = false }, 0)
+    local laser = trap("laser", { coreState = 0, wireState = 0, CoreHitController = NIL }, 0)
+    local gas = trap("gas", { BombRno = 0 }, 0)
+    TRAPS["app.WireTrap"] = { trap("wire", { FsmStateTracker = tracker, CoreHitController = core }, 0) }
+    search() eq(drawn("outline_rect"), 1, "trap box") eq(select(2, drawn("text")), "Tripwire  5 m", "trap label")
+    state = "Explosion" eq(drawn("outline_rect"), 0, "exploded tripwire gone") state = "Wait"
+    EVENT = true eq(drawn("outline_rect"), 0, "traps hidden in events") EVENT = false
+    shown = false eq(drawn("outline_rect"), 0, "switched off trap hidden") shown = true
+    valid = false eq(drawn("outline_rect"), 0, "unloaded trap hidden") valid = true
+    TRAPS = { ["app.Oilcan"] = { crate, trap("can", { OilcanType = 0, IsExplosion = false }, 0) } }
+    search() eq(drawn("outline_rect"), 1, "trapped crate, not the oil can") eq(select(2, drawn("text")), "Trapped crate  5 m", "crate label")
+    crate.f.IsExplosion = true eq(drawn("outline_rect"), 0, "exploded crate gone") crate.f.IsExplosion = false
+    TRAPS["app.BombBoxControlIMD"] = { trap("box", { IsUsed = false, MyOilcan = crate }, 0) } search() eq(drawn("outline_rect"), 1, "crate not listed twice")
+    TRAPS = { ["app.CH8InfraredTrap"] = { laser }, ["app.GasBomb"] = { gas } } search() eq(drawn("outline_rect"), 2, "laser and gas")
+    laser.f.wireState = 2 gas.f.BombRno = 3 eq(drawn("outline_rect"), 0, "laser off, gas used up")
+    TRAPS = { ["app.CH9Bomb"] = { trap("ch9", { BombType = 1, IsExplosion = false }, 0) }, ["app.CH8Gunturret"] = { trap("gun", { IsBroken = false }, 0) },
+        ["app.CH9MoldTrap"] = { trap("mold", {}, 0) }, ["app.CH9GasBomb"] = { trap("gas9", { _FsmStateTracker = tracker }, 0) } }
+    search() eq(drawn("outline_rect"), 4, "End of Zoe traps and turret")
+    set("Traps", false) tick() eq(drawn("outline_rect"), 0, "traps off") local n = SEARCHED search() eq(SEARCHED, n, "no search when off")
+    set("Traps", true) TRAPS = {} search()
+end clean("enemies: no errors")
 
 ---------------------------------------------------------------- crosshair
 do

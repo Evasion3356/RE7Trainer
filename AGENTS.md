@@ -2,7 +2,8 @@
 
 One REFramework Lua script, `reframework/autorun/re7_trainer.lua`, for the DX12 version of RE7 (`re7.exe`, type
 database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot math and most rules come from there.
-**Nothing has been tried in the game yet**: only against the mock engine and the game's own type data.
+Confirmed in the game by the user on 2026-12-31: silent aim, the crosshair options and the trap ESP. The rest is only known to be
+tested against the mock engine and the game's own type data.
 
 ## Commands
 
@@ -65,6 +66,9 @@ database version 70). It is a sibling of RE8Trainer: the menu toolkit, aimbot ma
   and `notifyFiring` play its looks. To set up an open one again, call `setWeaponItemID` and then the look. Do not clear `WeaponID`
   in `PlayerReticleController` as in RE8: `openReticle` returns nil for an open one, and the controller then loses it.
   The option's color is an animation, `applyReticleColor`; the trainer sets white and multiplies with `ColorScale`.
+- Traps: no manager lists them, so `traps.search` uses `Scene.findComponents(System.Type)`. `app.Oilcan` is both the oil can and the
+  crate that explodes (`OilcanType` 1, FakeBox). `CH8InfraredTrap.WireState` 0 is a laser not seen without night vision, not one that is off.
+  The user confirmed the trap ESP in play on 2026-12-31, without saying which kinds of trap.
 - The script is close to Lua's limit of 200 locals. Put new things in tables, such as `crosshair` and `silent`.
 - Camera: `lateUpdate` adds `AdditionalHorizontal/VerticalRotation` (degrees) to the view and clears them. Negative is up.
 
