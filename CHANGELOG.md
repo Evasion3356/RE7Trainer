@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — unreleased
+
+- The item categories are in alphabetical order, and "Medicine" is now "Healing", as in my other trainers.
+- Requires the latest nightly build of REFramework, at least 01481 (v1.5.9.1+759).
+
 ## 1.3.0 — 2027-01-01
 
 - The pages are now the same as in my other Resident Evil trainers: the gun in hand moved from Combat to the new Weapons page.

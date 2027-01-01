@@ -1233,10 +1233,10 @@ local function reset_guns()
 end
 
 ---------------------------------------------------------------- items
--- app.Item.ItemCategoryType, in the order of the menu. Files (5) and maps (6) are left out.
+-- app.Item.ItemCategoryType, in the order of the menu: by name, "Other" last. Files (5) and maps (6) are left out.
 local CATEGORIES = {
-    { 2, "Ammo" }, { 3, "Medicine" }, { 1, "Weapons" }, { 8, "Throwables" }, { 7, "Materials" },
-    { 0, "Other" }, { 9, "Usable key items" }, { 10, "Discardable key items" }, { 4, "Key items" }, { 11, "Supply boxes" },
+    { 2, "Ammo" }, { 10, "Discardable key items" }, { 3, "Healing" }, { 4, "Key items" }, { 7, "Materials" },
+    { 11, "Supply boxes" }, { 8, "Throwables" }, { 9, "Usable key items" }, { 1, "Weapons" }, { 0, "Other" },
 }
 local catalog = nil -- category -> { { id, name }, ... }
 local item_names = {}

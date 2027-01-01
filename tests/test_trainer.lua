@@ -421,8 +421,8 @@ PICK = { ["##Area"] = 2 } ui() PICK = { ["##Place"] = 2 } ui() PICK = {} ui()
 eq(#labels["##Area"], 8, "eight areas") click("Teleport") eq(math.type(POS.x), "float", "teleported") assert(POS.x ~= 9)
 
 ---------------------------------------------------------------- items
-tick() ui() eq(table.concat(labels["##Category"], "|"), "Ammo|Weapons|Materials|Key items", "categories")
-PICK = { ["##Category"] = 2 } ui() PICK = {} ui() eq(table.concat(labels["##Item"], "|"), "Knife|Knife [CKnife]", "same names told apart")
+tick() ui() eq(table.concat(labels["##Category"], "|"), "Ammo|Key items|Materials|Weapons", "categories")
+PICK = { ["##Category"] = 4 } ui() PICK = {} ui() eq(table.concat(labels["##Item"], "|"), "Knife|Knife [CKnife]", "same names told apart")
 click("Add to item box") eq(ADDED, "Knife 1 nil", "one weapon to the box") eq(labels["##count"], nil, "no count for weapons") ROOM, ADDED = false, nil click("Add to item box") eq(ADDED, nil, "full box")
 click("Add to inventory") eq(GIVEN, "Knife 1,", "one weapon, whatever the count") GIVEN = nil
 click("Add to inventory") eq(GIVEN, nil, "weapon already owned") ROOM, ADDED = true, nil click("Add to item box") eq(ADDED, nil, "no second weapon in the box")
