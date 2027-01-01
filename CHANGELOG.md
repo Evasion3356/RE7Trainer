@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 — 2027-01-01
+
+- The pages are now the same as in my other Resident Evil trainers: the gun in hand moved from Combat to the new Weapons page.
+- The list of trump cards is only as high as it needs to be.
+
 ## 1.2.0 — 2026-12-31
 
 - Skip the current cutscene, on the World page. Movies end at once, other scenes run very fast and silent behind a black screen.

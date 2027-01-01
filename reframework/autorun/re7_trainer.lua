@@ -2791,7 +2791,8 @@ function ui.picker(label, index, entries)
     local width, id, picked = ui.avail(), "picker##" .. label, nil
     local canvas, at, text = ui.canvas(), imgui.get_cursor_screen_pos(), entries[index].label
     local line_h = imgui.calc_text_size("A").y
-    local height, list_h = line_h + ui.px(10), ui.px(360)
+    -- As high as its entries, 7 is the space between them, and scrolling beyond 360.
+    local height, list_h = line_h + ui.px(10), math.min(math.ceil(#entries * (line_h + ui.px(7))), ui.px(360))
     if canvas then -- drawn like a closed combo
         if imgui.invisible_button("##" .. label, { width, height }) then imgui.open_popup(id) end
         local hot, right = imgui.is_item_hovered(), at.x + width
@@ -2956,23 +2957,26 @@ local function page_combat()
         local changed, v = ui.switch("Freeze enemies", freeze_enemies, "Their time stands still.", "freeze_enemies")
         if changed then freeze_enemies = v end
     end)
-    local gun = view.gun
-    if gun and gun.MaxLoadNum then
-        ui.card("Gun in hand", function()
-            for _, s in ipairs({ { "Clip size", "MaxLoadNum", 1, 500 }, { "Pellets per shot", "DiffusionNum", 1, 50 } }) do
-                ui.label(s[1], ui.px(140))
-                imgui.set_next_item_width(ui.avail())
-                local changed, v = imgui.slider_int("##" .. s[2], gun[s[2]], s[3], s[4])
-                if changed then gun[s[2]] = v queue(function() tune_gun(s[2], v) end) end
-            end
-            ui.label("Range", ui.px(140))
+end
+
+-- In ui, because a function can have only 200 locals.
+function ui.page_weapons()
+    ui.card("Gun in hand", function()
+        local gun = view.gun
+        if not gun or not gun.MaxLoadNum then ui.note("No gun in hand.") return end
+        for _, s in ipairs({ { "Clip size", "MaxLoadNum", 1, 500 }, { "Pellets per shot", "DiffusionNum", 1, 50 } }) do
+            ui.label(s[1], ui.px(140))
             imgui.set_next_item_width(ui.avail())
-            local changed, v = imgui.slider_float("##Range", gun.Range, 1.0, 500.0, "%.0f m")
-            if changed then gun.Range = v queue(function() tune_gun("Range", v) end) end
-            ui.buttons({ { "Reset all guns", reset_guns } })
-            ui.note("Lasts until you close the game.")
-        end)
-    end
+            local changed, v = imgui.slider_int("##" .. s[2], gun[s[2]], s[3], s[4])
+            if changed then gun[s[2]] = v queue(function() tune_gun(s[2], v) end) end
+        end
+        ui.label("Range", ui.px(140))
+        imgui.set_next_item_width(ui.avail())
+        local changed, v = imgui.slider_float("##Range", gun.Range, 1.0, 500.0, "%.0f m")
+        if changed then gun.Range = v queue(function() tune_gun("Range", v) end) end
+        ui.buttons({ { "Reset all guns", reset_guns } })
+        ui.note("Lasts until you close the game.")
+    end)
 end
 
 local function page_targeting()
@@ -3220,6 +3224,7 @@ local PAGES = {
     { "Combat", page_combat, { "infinite_clip", "no_clip_usage", "infinite_reserve", "infinite_items", "no_recoil",
         "no_spread", "reload_speed", "aim_assist", "one_hit_kill", "damage_dealt", "ai_off", "crosshair",
         "crosshair_look", "crosshair_fixed", "crosshair_color", "crosshair_rave" } },
+    { "Weapons", ui.page_weapons, {} },
     { "ESP and aimbot", page_targeting, { "esp", "aimbot", "triggerbot" } },
     { "Teleport", page_teleport, {} },
     { "Items", page_items, {} },

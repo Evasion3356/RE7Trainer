@@ -280,7 +280,7 @@ imgui = {
     menu_item = function(l) MENU[#MENU + 1] = l return l == CHOOSE end,
     begin_window = function() depth = depth + 1 end, end_window = function() depth = depth - 1 end,
     begin_group = function() depth = depth + 1 end, end_group = function() depth = depth - 1 end,
-    begin_child_window = function() depth = depth + 1 end, end_child_window = function() depth = depth - 1 end,
+    begin_child_window = function(id, size) depth = depth + 1 if id:find("^picker") then LIST_H = size[2] end end, end_child_window = function() depth = depth - 1 end,
     push_style_color = function(slot) assert(slot < 33) depth = depth + 1 end,
     pop_style_color = function(n) depth = depth - n end,
     push_style_var = function() depth = depth + 1 end, pop_style_var = function(n) depth = depth - n end,
@@ -295,7 +295,7 @@ eq(saved.no_such_setting, nil, "unknown setting ignored")
 local T = 0
 os.clock = function() T = T + 1 return T end
 local function tick() cbs.on_pre_application_entry() end
-local PAGES = { "Player", "Combat", "ESP and aimbot", "Teleport", "Items", "World", "DLC", "Hotkeys", "Status" }
+local PAGES = { "Player", "Combat", "Weapons", "ESP and aimbot", "Teleport", "Items", "World", "DLC", "Hotkeys", "Status" }
 local function ui()
     labels = {}
     cbs.on_draw_ui()
@@ -701,7 +701,7 @@ DATA.BetUp_21 = item_data(0, "21 Up", 1) DATA.BetUp_21.f.ItemPrefab = obj("prefa
 inventory.m["isAddItem(System.String, System.Int32)"] = 0
 inventory.m.getEmptySlotNum = function() return SPACE - OWNED end
 OWNED, SPACE, GIVEN = 0, 2, nil for _ = 1, 30 do tick() end click("2 Card##Trump card") MENU, TIPS, HOVER = {}, {}, true ui() HOVER = false
-assert(TIPS["Takes 100 percent of it."], "the game's own description")
+assert(TIPS["Takes 100 percent of it."], "the game's own description") assert(LIST_H >= 23 * #MENU and LIST_H <= 24 * #MENU, "the list is as high as its entries")
 eq(table.concat(MENU, "|"), "2 Card|Remove|Two-Up|Two-Up (Draw 1)", "trump cards the game knows")
 CHOOSE = "Remove" ui() CHOOSE = nil eq(POPUP, nil, "list closed") ui() assert(labels["Remove##Trump card"], "picked")
 local plain, drawn_text = imgui.get_window_draw_list, {}
