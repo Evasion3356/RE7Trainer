@@ -46,7 +46,8 @@ tested against the mock engine and the game's own type data.
 - Item box: `MenuManager.openItemBoxMenu(0, 1.0)`, as `app.fsm.OpenMenuItemBox.start`. Guarded by `isCanOpenInventoryScreen`.
 - Save menu: `MenuManager.openSaveMenu(2)`, as `InteractSendFsm.saveExec`; `CH8OpenSaveMenu(2)` in Not a Hero, `openCH9SaveMenu(1)` in
   End of Zoe. The menus pause the game themselves. `SaveDataManager.isHardModeSubTape` takes the Madhouse tape while saving, not the save point.
-  Not yet tried in play, nor where such a save puts you when loaded (`SaveDataManager.LastSavePoint`).
+  The user confirmed the button in play on 2026-12-31, without saying in which modes.
+  Loading such a save puts you where you saved, not at the last tape recorder.
 - Cutscenes: `VideoControl.update` stops a playing movie once `IsMovieCancel` is set, which its skip prompt does. Scenes in the engine have no skip:
   their animation tracks set flags and start events, so the trainer raises the scene's `TimeScale`. `SequenceController` reads the tracks with
   `SequenceGetMode` 1: from the last frame to this one, so big steps should not miss them. The user confirmed skipping
