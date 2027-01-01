@@ -213,6 +213,7 @@ sdk = {
             get_method = function(_, m)
                 return { t = t, m = m, call = function(_, _, a)
                     if m == "get_CurrentScene" then return scene end
+                    if m == "get_MessageLanguage" then return LANGUAGE end
                     if m == "set_MuteDialog" then MUTED = a return end
                     if m:find("^stopAll") then HUSHED[a] = (HUSHED[a] or 0) + 1 return end
                     if m:find("^get%(") then return a end
@@ -288,6 +289,10 @@ imgui = {
 for _, n in ipairs { "same_line", "spacing", "set_cursor_screen_pos", "set_next_item_width", "set_next_window_size",
     "set_next_window_pos", "tree_pop" } do imgui[n] = function() end end
 
+-- A language without texts, which notes what is looked up: run_tests.py compares that with the translations.
+SEEN, LANGUAGE = {}, 12
+package.loaded["re7_trainer.lang.zh_tw"] = setmetatable({}, { __index = function(_, text) SEEN[text] = true end })
+package.path = SCRIPT:gsub("[^/]+$", "") .. "?.lua;" .. package.path
 CFG = { damage_taken = "bad", no_such_setting = true, move_speed = 1.0, keys = { heal = 0x66, nonsense = 5 } }
 dofile(SCRIPT)
 eq(saved.damage_taken, 1.0, "wrong setting type ignored")
@@ -323,7 +328,7 @@ VALID = true tick() ui() clean("in game: no errors")
 imgui.get_window_draw_list = function() return canvas end
 imgui.push_font_size, imgui.pop_font_size, imgui.item_size = function() depth = depth + 1 end, function() depth = depth - 1 end, function() end
 ui() ui() clean("drawn menu: no errors")
-imgui.get_window_draw_list, imgui.push_font_size = nil, nil
+imgui.get_window_draw_list = nil
 
 ---------------------------------------------------------------- health
 local ADC, GUARD = "app.DamageController.addDamageCore", "app.PlayerDamageController.checkGuardSuccess(via.GameObject, app.Collision.AttackUserData)"
@@ -816,4 +821,26 @@ cbs.on_script_reset()
 eq(movement.f._AccelSec, 0.3, "reset: acceleration") eq(thing.f.CameraInDistMaxSq, 2.0, "reset: highlight") eq(TS, 1.0, "reset: game speed")
 eq(param.f.MaxLoadNum, 10, "reset: gun") eq(ETS, 1.0, "reset: unfrozen") eq(manager.f.MegusuriRangeSq, 100.0, "reset: vision range")
 clean("no errors in the whole run")
+do -- languages
+    imgui.get_window_draw_list, imgui.get_window_size = function() return canvas end, xy(500, 1000)
+    local lines, text_colored = {}, imgui.text_colored
+    imgui.text_colored = function(s, color) lines[#lines + 1] = s return text_colored(s, color) end
+    local function shown(l) tick() lines = {} ui() return labels[l] == true end
+    local function whole() for _, l in ipairs(lines) do assert(utf8.len(l) and not l:find("\u{200B}", 1, true), "bad line: " .. l) assert(#l * 8 <= 500 or not l:find("[\x80-\xFF]"), "line too long: " .. l) end end
+    LANGUAGE = 1 eq(shown("Heal"), true, "language: English") LANGUAGE = 13
+    eq(shown("恢复生命值##Heal"), true, "language: follows the game") eq(labels["Heal"], nil, "language: no English left") whole()
+    eq(table.concat(labels["##Area"], "|"):find("主屋", 1, true) ~= nil, true, "language: places") eq(table.concat(labels["##Place"], "|"):find("1F - ", 1, true) ~= nil, true, "language: floors kept")
+    PICK = { ["##Language"] = 2 } ui() PICK = {} eq(saved.language, "en", "language: saved") eq(shown("Heal"), true, "language: English picked")
+    PICK = { ["##Language"] = 1 } ui() PICK = {} LANGUAGE = 4 shown("")
+    eq(table.concat(labels["##Category"], "|"), "Materialien|Munition|Waffen|Wichtige Objekte", "language: categories sorted by their names")
+    local fonts = 0
+    imgui.load_font, imgui.get_default_font_size = function(file) FONT = file return 7 end, function() return 16 end
+    imgui.push_font, imgui.pop_font = function(id) assert(id == 7) fonts = fonts + 1 end, function() fonts = fonts - 1 end
+    LANGUAGE = 21 eq(shown("ﺔﺤﺼﻟﺍ ﺓﺩﺎﻌﺘﺳﺍ##Heal"), true, "Arabic: joined, and from right to left") eq(FONT, "re7_trainer_arabic.ttf", "Arabic: its font")
+    LANGUAGE = 26 eq(shown("รักษา##Heal"), true, "Thai") eq(FONT, "re7_trainer_thai.ttf", "Thai: its font") eq(fonts, 0, "font taken back")
+    -- "ที่" in the texts: the tone mark goes up over the vowel. "ไม่": over the letter. "ปุ่ม": left of a tall letter.
+    local text = table.concat(lines) eq(text:find("ที\u{F740}", 1, true) ~= nil, true, "Thai: tone mark over a vowel") eq(text:find("ม\u{F720}", 1, true) ~= nil, true, "Thai: tone mark over a letter")
+    LANGUAGE = 99 eq(shown("Heal"), true, "language: English for one without a translation") LANGUAGE = 12 clean("language: no errors")
+    imgui.text_colored, imgui.get_window_draw_list = text_colored, nil
+end
 local before_error = obj("broken", {}, {}) S["app.ObjectManager"] = before_error tick() assert(ERR, "error reported") ui() eq(labels["Clear error"], true, "error shown in Status")

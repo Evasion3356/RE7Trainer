@@ -30,6 +30,12 @@ Closed the window? Open **Script Generated UI → RE7 Trainer** in REFramework a
 Default hotkeys (numpad): 1 god mode, 2 no reload, 3 unlimited items, 4 one-hit kills, 5 enemy AI off, 6 heal,
 7 save position, 8 load position, 9 ESP, 0 aimbot, `.` triggerbot, `+` item vision, `-` freeze enemies, `*` undo teleport, `/` open item box.
 
+## Languages
+
+English, French, Italian, German, Spanish (Spain and Latin America), Brazilian Portuguese, Polish, Russian, Arabic, Thai, Japanese, Korean, Simplified Chinese (简体中文) and Traditional Chinese (繁體中文). The menu follows the game's text language; **Status → Language** picks another. The translations have not been checked by native speakers, so corrections are welcome: see `reframework/autorun/re7_trainer/lang/`.
+
+If you chose your own font in REFramework, it must have the characters of your language. Arabic and Thai use fonts from this download, parts of [DejaVu Sans](https://dejavu-fonts.github.io) and [Noto Sans Thai](https://github.com/google/fonts/tree/main/ofl/notosansthai); their licenses are next to them.
+
 Settings are saved in `reframework/data/re7_trainer.json`.
 
 ## Good to know

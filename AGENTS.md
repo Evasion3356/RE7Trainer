@@ -27,6 +27,17 @@ tested against the mock engine and the game's own type data.
 - Anything changed in the engine is put back: `keep()`/`release()` for fields, the rest in `on_script_reset`.
 - imgui colour slots below 33 only. Close everything through `ui.scope`.
 
+## Translations
+
+- Texts are English in the script and looked up by that text in `re7_trainer/lang/<code>.lua`, which are all loaded at the start: older REFramework finds them only then. The
+  `ui.*` widgets look up by themselves. Texts with values need `tr("Clip: %d / %d", a, b)`, whole sentences only. A plain imgui widget needs `lang.label(...)`.
+- After adding or changing a text, change it in every language file. The tests list missing and outdated ones, wrong placeholders and characters without a glyph;
+  `--unseen` lists translations the tests never show. Names of things are the game's own words (from its message files), so look new ones up there.
+- Arabic and Thai have their own fonts in `reframework/fonts`, as REFramework's has neither. The Arabic one is the same as in RE4Trainer; the Thai one is made by
+  `tools/make_fonts.py`, with extra glyphs for the places of the marks, which `lang.visual_thai` picks. Thai has no spaces: U+200B in its texts marks where a line may end.
+- The tests use zh_tw as an empty language that notes what is looked up, so there the labels are English.
+- Nothing of this is seen in the game yet (2027-01-01): only the tests, and drawings of all pages with the real fonts. No speaker has read the texts.
+
 ## How the game works
 
 - Offsets in the dump start at the class's own fields. In a disassembly, add 0x50 for behaviors, 0x10 for plain objects.
