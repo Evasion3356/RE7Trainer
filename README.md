@@ -4,15 +4,16 @@ A trainer for Resident Evil 7 biohazard (the DirectX 12 version), running as a
 [REFramework](https://github.com/praydog/REFramework) script. It has the cheats of the Cheat Engine table
 `re7_DX12_v3.0.0_Full.CT`, plus ESP, an aimbot, adding items and hotkeys you can change.
 
-**Requires REFramework**, which is not included in the download.
+**Requires the [latest nightly build of REFramework](https://github.com/praydog/REFramework-nightly/releases)**, which is not included in the download. Only the latest nightly is supported.
+Minimum: **nightly 01481 (v1.5.9.1+759)**, the build this trainer was developed on. Older nightlies and the stable release (1.5.9.1) are not supported. REFramework shows its version in the title bar of its window.
 
 ## Install
 
-1. Install REFramework for RE7 (`dinput8.dll` in the game folder, next to `re7.exe`).
+1. Install the latest [nightly build of REFramework](https://github.com/praydog/REFramework-nightly/releases) for RE7 (`dinput8.dll` in the game folder, next to `re7.exe`).
 2. Extract the release zip into the game folder, so the script ends up at `reframework/autorun/re7_trainer.lua`.
 3. Start the game, load a save, press **Insert**. The trainer has its own window next to REFramework's.
 
-Closed the window? Open **Script Generated UI → RE7 Trainer** in REFramework and turn on "Show the trainer window". Made on REFramework [nightly 01481](https://github.com/praydog/REFramework-nightly/releases). The stable release (1.5.9.1) shows a simpler version of the menu.
+Closed the window? Open **Script Generated UI → RE7 Trainer** in REFramework and turn on "Show the trainer window".
 
 ## Pages
 
